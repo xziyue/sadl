@@ -67,7 +67,11 @@ struct OperationType
     Shape              = 17,
     Expand             = 18,
     Conv2DTranspose    = 19,
-    OperationTypeCount = 20
+    BitShift,
+    Clip,
+    Depth2Space,
+
+    OperationTypeCount
   };
 };
 

@@ -69,6 +69,14 @@ bool sadl::layers::Flatten<T>::dump(std::ostream &file) {
   return true;
 }
 
+template <typename T>
+bool sadl::layers::Depth2Space<T>::dump(std::ostream &file) {
+  int32_t x = blocksize;
+  file.write((const char *)&x, sizeof(int32_t));
+  return true;
+}
+
+
 
 
 template <typename T>

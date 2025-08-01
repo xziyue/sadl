@@ -52,6 +52,9 @@
 #include "layer_flatten.h"
 #include "layer_shape.h"
 #include "layer_expand.h"
+#include "layer_clip.h"
+#include "layer_bitshift.h"
+#include "layer_depth2space.h"
 
 namespace sadl
 {
@@ -85,6 +88,9 @@ inline std::string opName(const OperationType::Type op)
     DIRTYCASEPRINT(Flatten);
     DIRTYCASEPRINT(Shape);
     DIRTYCASEPRINT(Expand);
+    DIRTYCASEPRINT(Clip);
+    DIRTYCASEPRINT(BitShift);
+    DIRTYCASEPRINT(Depth2Space);
   default: oss << "??"; break;
   }
   return oss.str();

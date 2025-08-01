@@ -49,6 +49,11 @@ bool copy(const sadl::layers::Layer<float> &layer, sadl::layers::Layer<T> &layer
       break;
     case sadl::layers::OperationType::Shape: break;
     case sadl::layers::OperationType::Expand: break;
+    case sadl::layers::OperationType::Clip: break;
+    case sadl::layers::OperationType::BitShift: break;
+    case sadl::layers::OperationType::Depth2Space: 
+      dynamic_cast<sadl::layers::Depth2Space<T> &>(layerQ).blocksize=dynamic_cast<const sadl::layers::Depth2Space<float> &>(layer).blocksize;
+      break;
       // no default to get warning
   }
 

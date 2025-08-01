@@ -115,6 +115,9 @@ class OPTYPE(IntEnum):
     Shape = (17,)
     Expand = (18,)
     Conv2DTranspose = (19,)
+    BitShift = (20,)
+    Clip = (21,)
+    Depth2Space = (22,)
     # In "tf2cpp", the same layer performs the matrix multiplication
     # and the matrix multiplication by batches.
     BatchMatMul = (6,)
@@ -144,10 +147,12 @@ class DTYPE_SADL(IntEnum):
 
 
 class DTYPE_ONNX(IntEnum):
-    # https://github.com/onnx/onnx/blob/master/onnx/onnx.in.proto#L483-L485
+    # https://github.com/onnx/onnx/blob/main/onnx/onnx.in.proto#L603
     FLOAT = (1,)  # float
+    UINT8 = 2
     INT8 = (3,)  # int8_t
-    INT16 = (4,)  # int16_t
+    UINT16 = 4
+    INT16 = (5,)  # int16_t
     INT32 = (6,)  # int32_t
     INT64 = 7  # int64_t
 
@@ -183,7 +188,7 @@ def getAttribute(node, attr):
     return None
 
 
-def transpose_tensor(raw_data, dims):
+def transpose_tensor(raw_data, dims, dtype=np.float32):
     """
         When convert TF2 to ONNX, ONNX weight's  are not represent in the same way as TF2 weight's
     """
@@ -194,13 +199,13 @@ def transpose_tensor(raw_data, dims):
     tmp.append(dims[1])
     tmp.append(dims[0])
 
-    x = np.frombuffer(raw_data, dtype=np.float32)
+    x = np.frombuffer(raw_data, dtype=dtype)
     x = x.reshape(tmp[3], tmp[2], tmp[0] * tmp[1]).transpose().flatten()
     return x.tobytes(), tmp
 
 
-def transpose_matrix(raw_data, dims):
-    x = np.frombuffer(raw_data, dtype=np.float32)
+def transpose_matrix(raw_data, dims, dtype=np.float32):
+    x = np.frombuffer(raw_data, dtype=dtype)
     tmp = []
     tmp.append(dims[1])
     tmp.append(dims[0])
@@ -251,6 +256,15 @@ def parse_graph_input_node(input_node, map_onnx_to_myGraph, to_transpose):
     struct["op_type"] = OPTYPE.Placeholder
     return struct
 
+def squeeze(data):
+    dims, raw_data, dtype = data
+    a = 1
+    for d in dims:
+        a *= d
+    new_dims = [a]
+    return new_dims, raw_data, dtype
+    
+
 
 def extract_additional_data_from_node(data, to_transpose):
     tmp = {}
@@ -260,15 +274,18 @@ def extract_additional_data_from_node(data, to_transpose):
         tmp["dims"] = [dim for dim in data.dims]
 
     tmp["raw_data"] = data.raw_data
-
+    np_type = np.float32
     if data.data_type == DTYPE_ONNX.FLOAT:
         tmp["dtype"] = DTYPE_SADL.FLOAT
     elif data.data_type == DTYPE_ONNX.INT8:
         tmp["dtype"] = DTYPE_SADL.INT8
+        np_type = np.int8
     elif data.data_type == DTYPE_ONNX.INT16:
         tmp["dtype"] = DTYPE_SADL.INT16
+        np_type = np.int16
     elif data.data_type == DTYPE_ONNX.INT32:
         tmp["dtype"] = DTYPE_SADL.INT32
+        np_type = np.int32
     elif data.data_type == DTYPE_ONNX.INT64:
 
         def convert_int64_to_int32(binary_data):
@@ -277,6 +294,7 @@ def extract_additional_data_from_node(data, to_transpose):
             return x.tobytes()
 
         tmp["dtype"] = DTYPE_SADL.INT32
+        np_type = np.int32
         tmp["raw_data"] = convert_int64_to_int32(tmp["raw_data"])
     else:
         raise ValueError("extract_additional_data: Unknown dtype")
@@ -284,11 +302,11 @@ def extract_additional_data_from_node(data, to_transpose):
     if to_transpose:
         if len(tmp["dims"]) == 4:
             tmp["raw_data"], tmp["dims"] = transpose_tensor(
-                tmp["raw_data"], tmp["dims"]
+                tmp["raw_data"], tmp["dims"], np_type
             )
         elif len(tmp["dims"]) == 2:  # and data_layout == "nchw":
             tmp["raw_data"], tmp["dims"] = transpose_matrix(
-                tmp["raw_data"], tmp["dims"]
+                tmp["raw_data"], tmp["dims"], np_type
             )
 
     return tmp["dims"], tmp["raw_data"], tmp["dtype"]
@@ -538,6 +556,9 @@ def parse_graph_node(
         myGraph[node.output[0]]["inputs"] = []
         myGraph[node.output[0]]["additional"] = {}
         myGraph[node.output[0]]["additional"]["data"] = node
+        const_t = getAttribute(node, "value").t
+        myGraph[node.output[0]]["additional"]["dims"], myGraph[node.output[0]]["additional"]["raw_data"], myGraph[node.output[0]]["additional"]["dtype"] = squeeze(extract_additional_data_from_node(const_t, False))
+
         map_onnx_to_myGraph[node.output[0]] = node.output[0]
 
     elif node.op_type == "Add":
@@ -849,7 +870,108 @@ def parse_graph_node(
             reshape_coef_name,
         ]
         map_onnx_to_myGraph[node.output[0]] = node.output[0]
+    elif node.op_type == "BitShift":
+        # Bit shift operation
+        if is_constant(n0name, model_onnx.graph.initializer):
+            additional = {}
+            additional["data"] = node
+            #const_t = getAttribute("")
+            additional["dims"], additional["raw_data"], additional[
+                "dtype"
+            ] = extract_additional_data(n0name, node_annotation[n0name].to_transpose, model_onnx.graph, verbose)
+            #extract_additional_data_from_node(node, node_annotation[n0name].to_transpose)
+            map_onnx_to_myGraph[n0name] = n0name
+            myGraph[n0name] = {}
+            myGraph[n0name]["inputs"] = []
+            myGraph[n0name]["additional"] = additional
+            myGraph[n0name]["op_type"] = OPTYPE.Const
+            swap_inputs = True
+        if is_constant(node.input[1], model_onnx.graph.initializer):
+            additional = {}
+            additional["data"] = node
+            additional["dims"], additional["raw_data"], additional[
+                "dtype"
+            ] = extract_additional_data(node.input[1], node_annotation[node.input[1].name].to_transpose, model_onnx.graph, verbose)
+            map_onnx_to_myGraph[node.input[1]] = node.input[1]
+            myGraph[node.input[1]] = {}
+            myGraph[node.input[1]]["inputs"] = []
+            myGraph[node.input[1]]["additional"] = additional
+            myGraph[node.input[1]]["op_type"] = OPTYPE.Const
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.BitShift
+        #if not swap_inputs:
+        #    D1 = extract_dims(n0name, model_onnx.graph)
+        #    D2 = extract_dims(node.input[1], model_onnx.graph)
+        #    if D1 is not None and D2 is not None and len(D1) < len(D2):
+        #        swap_inputs = True
 
+        myGraph[node.output[0]]["inputs"] = [
+            map_onnx_to_myGraph[n0name],
+            map_onnx_to_myGraph[node.input[1]],
+        ]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        a = getAttribute(node, "direction")
+        myGraph[node.output[0]]["additional"]["direction"] = 1 if (a.s == "RIGHT") else 0
+        
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]        
+    elif node.op_type == "Clip":
+        # Bit shift operation
+        if is_constant(n0name, model_onnx.graph.initializer):
+            additional = {}
+            additional["data"] = node
+            additional["dims"], additional["raw_data"], additional[
+                "dtype"
+            ] = extract_additional_data(n0name, False, model_onnx.graph, verbose)
+            map_onnx_to_myGraph[n0name] = n0name
+            myGraph[n0name] = {}
+            myGraph[n0name]["inputs"] = []
+            myGraph[n0name]["additional"] = additional
+            myGraph[n0name]["op_type"] = OPTYPE.Const
+            swap_inputs = True
+        for node_id in range(1, 3):
+            if is_constant(node.input[node_id], model_onnx.graph.initializer):
+                additional = {}
+                additional["data"] = node
+                additional["dims"], additional["raw_data"], additional[
+                    "dtype"
+                ] = extract_additional_data(node.input[node_id], False, model_onnx.graph, verbose)
+                map_onnx_to_myGraph[node.input[node_id]] = node.input[node_id]
+                myGraph[node.input[node_id]] = {}
+                myGraph[node.input[node_id]]["inputs"] = []
+                myGraph[node.input[node_id]]["additional"] = additional
+                myGraph[node.input[node_id]]["op_type"] = OPTYPE.Const
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Clip
+        #if not swap_inputs:
+        #    D1 = extract_dims(n0name, model_onnx.graph)
+        #    D2 = extract_dims(node.input[1], model_onnx.graph)
+        #    if D1 is not None and D2 is not None and len(D1) < len(D2):
+        #        swap_inputs = True
+
+        myGraph[node.output[0]]["inputs"] = [
+            map_onnx_to_myGraph[n0name],
+            map_onnx_to_myGraph[node.input[1]],
+            map_onnx_to_myGraph[node.input[2]],
+        ]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+       
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]       
+    elif node.op_type == "DepthToSpace":
+        inputs, additional = [], {}
+        inputs = [map_onnx_to_myGraph[n0name]]
+        additional["data"] = node
+        a = getAttribute(node, "blocksize")
+        additional["blocksize"] = a.i
+        #a = getAttribute(node, "mode")
+        #additional["mode"] = a.s
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["inputs"] = inputs
+        myGraph[node.output[0]]["additional"] = additional
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Depth2Space
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]               
     else:
         raise Exception("[ERROR] node not supported:\n{})".format(node))
 
@@ -917,7 +1039,7 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
     with open(output_filename, "wb") as f:
         f.write(str.encode("SADL0002"))
         # output of the network type 0: int32 | 1: float | 2: int16 | default: float(1)
-        f.write(struct.pack("i", int(DTYPE_SADL.FLOAT)))
+        f.write(struct.pack("i", int(DTYPE_SADL.INT16)))
 
         if verbose:
             print(f"# Nb layers: {len(graph.keys())}")
@@ -1098,7 +1220,10 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
                 if verbose:
                     print("#\t axis", node["additional"]["axis"])
                 f.write(struct.pack("i", int(node["additional"]["axis"])))
-
+            elif node["op_type"] == OPTYPE.Depth2Space:
+                if verbose:
+                    print("#\t block size", node["additional"]["blocksize"])
+                f.write(struct.pack("i", int(node["additional"]["blocksize"])))
             if (
                 node["op_type"] == OPTYPE.Conv2D
                 or node["op_type"] == OPTYPE.Conv2DTranspose
@@ -1367,7 +1492,7 @@ def dumpModel(model_onnx, output_filename, data_layout, verbose, user_annotation
 
     if verbose > 1:
         print(
-            "INFO] annotations:\n{"
+            "[INFO] annotations:\n{"
             + "\n".join("{!r}: {!r},".format(k, v) for k, v in node_annotation.items())
             + "}"
         )  # print("[INFO] node annotations:", node_annotation)
