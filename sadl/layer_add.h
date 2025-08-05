@@ -254,7 +254,8 @@ template<typename T> bool Add<T>::apply(std::vector<Tensor<T> *> &in)
               {
                 typename ComputationType<T>::type z = B[k];
                 ComputationType<T>::quantize(z,shift);
-                z +=out_(n, i,j,k);
+                typename ComputationType<T>::type v2 = out_(n, i,j,k);
+                z += v2;
                 COUNTERS(z);
                 SATURATE(z);
                 out_(n, i, j, k) = z;

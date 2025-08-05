@@ -70,6 +70,7 @@ struct OperationType
     BitShift,
     Clip,
     Depth2Space,
+    Abs,
 
     OperationTypeCount
   };
@@ -97,6 +98,7 @@ public:
   virtual bool apply(std::vector<Tensor<T> *> &in)      = 0;   // note: we ca modify inputs for optiz purpose
   virtual bool init(const std::vector<Tensor<T> *> &in) = 0;   // run it once
   bool         load(std::istream &file, Version v);
+
 
   bool                   initDone() const;
   virtual bool           mutateInput() const { return false; }

@@ -141,6 +141,7 @@ template<typename T> std::unique_ptr<layers::Layer<T>> createLayer(int32_t id, l
   case layers::OperationType::Clip: return std::unique_ptr<layers::Layer<T>>(new layers::Clip<T>{ id, op }); break;
   case layers::OperationType::BitShift: return std::unique_ptr<layers::Layer<T>>(new layers::BitShift<T>{ id, op }); break;
   case layers::OperationType::Depth2Space: return std::unique_ptr<layers::Layer<T>>(new layers::Depth2Space<T>{ id, op }); break;
+  case layers::OperationType::Abs: return std::unique_ptr<layers::Layer<T>>(new layers::Abs<T>{ id, op }); break;
   case layers::OperationType::OperationTypeCount: break;   // no default on purpose
   }
   std::cerr << "[ERROR] unknown layer " << op << std::endl;

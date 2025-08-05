@@ -45,7 +45,7 @@
 // #define NDEBUG        1 // remove sanity tests
 
 // debug
-// #define DEBUG_VALUES        1 // show values
+#define DEBUG_VALUES        1 // show values
 // #define DEBUG_MODEL         1 // show pb with model
 // #define DEBUG_COUNTERS      1 // print overflow etc.
 // #define DEBUG_PRINT         1 // print model info

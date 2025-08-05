@@ -79,7 +79,7 @@ template<typename T> bool BitShift<T>::apply(std::vector<Tensor<T> *> &in)
   // adapt output width to second input (which are the bias) in order to be able to rescale as desired the input
   //out_.quantizer =qfinal;
 
-  if (( in[0]->dims().size() == 4) && (in[1]->dims().size() == 4) ) 
+  if (( in[0]->dims().size() == 4) && (in[1]->dims().size() == 1) ) 
   {
     const Tensor<T> &B = *in[1];
     const int        N = in[0]->dims()[0];
@@ -103,12 +103,16 @@ template<typename T> bool BitShift<T>::apply(std::vector<Tensor<T> *> &in)
               z /= std::pow(2., B[k]);
             } else {
               // integer branch
+#if 0              
               bool is_negative = (z < 0);
               if (is_negative)
                 z = -z;
               z >>= B[k];
               if (is_negative)
-                z = -z;
+                z = -z-1;
+#else
+              z >>= B[k];              
+#endif                
             }
             COUNTERS(z);
             SATURATE(z);

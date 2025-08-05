@@ -118,6 +118,7 @@ class OPTYPE(IntEnum):
     BitShift = (20,)
     Clip = (21,)
     Depth2Space = (22,)
+    Abs = (23,)
     # In "tf2cpp", the same layer performs the matrix multiplication
     # and the matrix multiplication by batches.
     BatchMatMul = (6,)
@@ -545,6 +546,14 @@ def parse_graph_node(
     elif node.op_type == "Relu":
         myGraph[node.output[0]] = {}
         myGraph[node.output[0]]["op_type"] = OPTYPE.Relu
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "Abs":
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Abs
         myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]]
         myGraph[node.output[0]]["additional"] = {}
         myGraph[node.output[0]]["additional"]["data"] = node
@@ -1039,7 +1048,7 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
     with open(output_filename, "wb") as f:
         f.write(str.encode("SADL0002"))
         # output of the network type 0: int32 | 1: float | 2: int16 | default: float(1)
-        f.write(struct.pack("i", int(DTYPE_SADL.INT16)))
+        f.write(struct.pack("i", int(DTYPE_SADL.INT32)))
 
         if verbose:
             print(f"# Nb layers: {len(graph.keys())}")

@@ -56,6 +56,7 @@ template<typename T> bool Relu<T>::apply(std::vector<Tensor<T> *> &in)
 {
   assert(in.size() == 1);
   assert(in[0]->dims() == out_.dims());
+
   swap(*in[0], out_);
   for (auto &x: out_)
     x = (x < 0) ? 0 : x;

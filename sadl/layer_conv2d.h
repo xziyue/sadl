@@ -493,7 +493,9 @@ void Conv2D<T>::conv2d_1x1_s(int nb_filters, int in_H, int in_W, int in_D, int s
         for (int filter_d = 0; filter_d < in_D; ++filter_d)
         {
           {
-            x += (typename ComputationType<T>::type) A(im_nb, im_i, im_j, filter_d) * kernel(0, 0, filter_nb, filter_d);
+            typename ComputationType<T>::type  v1 = kernel(0, 0, filter_nb, filter_d);
+            typename ComputationType<T>::type  v2 = A(im_nb, im_i, im_j, filter_d);
+            x += (typename ComputationType<T>::type) v2 * v1;
             COUNTERS_MAC(kernel(0, 0, filter_nb, filter_d));
           }
         }

@@ -97,6 +97,7 @@ template<typename T> bool Depth2Space<T>::apply(std::vector<Tensor<T> *> &in)
 {
   assert(in.size() == 1);
   assert(in[0]->size() == out_.size());
+
   process_depth2space(*in[0], out_, blocksize);
   // resize done at init
   //swapData(*in[0], out_);

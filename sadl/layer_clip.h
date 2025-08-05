@@ -86,7 +86,7 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
   {
     typename ComputationType<T>::type z = *it0;
     z = *it0;
-    z = std::max(max_v, std::min(z, min_v));
+    z = std::max(min_v, std::min(z, max_v));
     COUNTERS(z);
     SATURATE(z);
     *it0 = z;
