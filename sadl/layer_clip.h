@@ -43,6 +43,7 @@ public:
   using Layer<T>::Layer;
   using Layer<T>::out_;   // to avoid this->
   using Layer<T>::initDone_;
+  T min_v, max_v;
 
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
@@ -57,12 +58,8 @@ protected:
 // TODO : check all dims, check loop for optiz
 template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 {
-  assert(in.size() == 3);
-  if (in[0] == in[1])
-  {
-    std::cerr << "  input aliasing" << std::endl;
-    return false;
-  }
+  assert(in.size() == 1);
+
 
 
   //int shift0,shift1,qfinal;
@@ -79,14 +76,14 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
   // adapt output width to second input (which are the bias) in order to be able to rescale as desired the input
   //out_.quantizer =qfinal;
 
-  typename ComputationType<T>::type min_v = *in[1]->begin();
-  typename ComputationType<T>::type max_v = *in[2]->begin();
+  typename ComputationType<T>::type cur_min = (typename ComputationType<T>::type)min_v;
+  typename ComputationType<T>::type cur_max = (typename ComputationType<T>::type)max_v;
 
   for (auto it0 = out_.begin(); it0 != out_.end(); ++it0)
   {
     typename ComputationType<T>::type z = *it0;
     z = *it0;
-    z = std::max(min_v, std::min(z, max_v));
+    z = std::max(cur_min, std::min(z, cur_max));
     COUNTERS(z);
     SATURATE(z);
     *it0 = z;
@@ -102,23 +99,26 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 // assume bias shape [D]
 template<typename T> bool Clip<T>::init(const std::vector<Tensor<T> *> &in)
 {
-  if (in.size() != 3)
+  if (in.size() != 1)
     return false;
-  SADL_DBG(std::cout << "  - " << in[0]->dims() << ' ' << in[1]->dims() << ' ' << in[2]->dims() << std::endl);
+  SADL_DBG(std::cout << "  - " << in[0]->dims() << std::endl);
 
   // either broadcast from a tensor of size [n] (use when input is Const) or [1,n]
   // of add if same dimensions
-  if ( (in[1]->dims().size() != 1) || (in[2]->dims().size() != 1))
-  {
-      return false;
-  }
   out_.resize(in[0]->dims());
   initDone_ = true;
   return true;
 }
 
-template<typename T> bool Clip<T>::loadInternal(std::istream &, Version)
+template<typename T> bool Clip<T>::loadInternal(std::istream &file, Version)
 {
+  // load values
+  float x = 0;
+  file.read((char *) &x, sizeof(x));
+  min_v = (T)x;
+  file.read((char *) &x, sizeof(x));
+  max_v = (T)x;
+  SADL_DBG(std::cout << "  - clip range: (" << min_v << ", " << max_v << ")" << std::endl);
   return true;
 }
 

@@ -42,6 +42,7 @@ from enum import IntEnum
 
 import numpy as np
 import onnx
+import onnx.numpy_helper
 
 # file format:
 # MAGIC: SADL0001 [char[8]]
@@ -447,6 +448,12 @@ def add_transpose_after(node, myGraph, map_onnx_to_myGraph):
     map_onnx_to_myGraph[node.output[0]] = nname
     return nname
 
+def find_nodes_with_output_in_graph(graph, output_name):
+    ans = list()
+    for node in graph.node:
+        if output_name in node.output:
+            ans.append(node)
+    return ans 
 
 def parse_graph_node(
     node, model_onnx, myGraph, node_annotation, map_onnx_to_myGraph, verbose
@@ -500,11 +507,17 @@ def parse_graph_node(
             a = getAttribute(node, "strides")
             additional["strides"] = a.ints
             a = getAttribute(node, "pads")
-            additional["pads"] = a.ints
+            need_update = False
+            if node.op_type == "ConvTranspose":
+                for v in a.ints:
+                    if v != 1 and v != 2:
+                        need_update = True
+            additional["pads"] = [1,1,1,1] if need_update else a.ints
 
         if node.op_type == "ConvTranspose":
             a = getAttribute(node, "output_padding")
-            additional["output_padding"] = a.ints
+            # C++ code doesn't use it. 
+            additional["output_padding"] = a.ints if a is not None else [1,1,1,1]
 
         if nb_inputs == 2:
             map_onnx_to_myGraph[node.output[0]] = node.output[0]
@@ -925,31 +938,23 @@ def parse_graph_node(
         
         map_onnx_to_myGraph[node.output[0]] = node.output[0]        
     elif node.op_type == "Clip":
-        # Bit shift operation
-        if is_constant(n0name, model_onnx.graph.initializer):
-            additional = {}
-            additional["data"] = node
-            additional["dims"], additional["raw_data"], additional[
-                "dtype"
-            ] = extract_additional_data(n0name, False, model_onnx.graph, verbose)
-            map_onnx_to_myGraph[n0name] = n0name
-            myGraph[n0name] = {}
-            myGraph[n0name]["inputs"] = []
-            myGraph[n0name]["additional"] = additional
-            myGraph[n0name]["op_type"] = OPTYPE.Const
-            swap_inputs = True
-        for node_id in range(1, 3):
-            if is_constant(node.input[node_id], model_onnx.graph.initializer):
-                additional = {}
-                additional["data"] = node
-                additional["dims"], additional["raw_data"], additional[
-                    "dtype"
-                ] = extract_additional_data(node.input[node_id], False, model_onnx.graph, verbose)
-                map_onnx_to_myGraph[node.input[node_id]] = node.input[node_id]
-                myGraph[node.input[node_id]] = {}
-                myGraph[node.input[node_id]]["inputs"] = []
-                myGraph[node.input[node_id]]["additional"] = additional
-                myGraph[node.input[node_id]]["op_type"] = OPTYPE.Const
+        # Clip operation
+        min_v = None
+        max_v = None
+        if len(node.input) > 1:
+            min_elem = find_nodes_with_output_in_graph(model_onnx.graph, node.input[1])[0]
+            min_v = onnx.numpy_helper.to_array(onnx.helper.get_node_attr_value(min_elem, "value")).item()
+            if node.input[1] in myGraph:
+                del myGraph[node.input[1]]
+            max_elem = find_nodes_with_output_in_graph(model_onnx.graph, node.input[2])[0]
+            max_v = onnx.numpy_helper.to_array(onnx.helper.get_node_attr_value(max_elem, "value")).item()
+            if node.input[2] in myGraph:
+                del myGraph[node.input[2]]
+        else:
+            min_v = getAttribute(node, "min").f
+            min_v = 0 if min_v is None else min_v
+            max_v = getAttribute(node, "max").f
+            max_v = 0 if max_v is None else max_v
 
         myGraph[node.output[0]] = {}
         myGraph[node.output[0]]["op_type"] = OPTYPE.Clip
@@ -960,12 +965,13 @@ def parse_graph_node(
         #        swap_inputs = True
 
         myGraph[node.output[0]]["inputs"] = [
-            map_onnx_to_myGraph[n0name],
-            map_onnx_to_myGraph[node.input[1]],
-            map_onnx_to_myGraph[node.input[2]],
+            map_onnx_to_myGraph[n0name]
         ]
-        myGraph[node.output[0]]["additional"] = {}
-        myGraph[node.output[0]]["additional"]["data"] = node
+        additional = {}
+        additional['data'] = node
+        additional['min'] = float(0.0 if min_v is None else min_v)
+        additional['max'] = float(0.0 if max_v is None else max_v)
+        myGraph[node.output[0]]["additional"] = additional
        
         map_onnx_to_myGraph[node.output[0]] = node.output[0]       
     elif node.op_type == "DepthToSpace":
@@ -1030,7 +1036,7 @@ def parse_onnx(model_onnx, node_annotation, verbose=False):
     return myGraph, myInputs, myOutputs
 
 
-def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
+def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False, input_data_types=None):
     # graph[my_name]={ op_type
     #                  inputs: []
     #                  dtype:
@@ -1048,7 +1054,14 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
     with open(output_filename, "wb") as f:
         f.write(str.encode("SADL0002"))
         # output of the network type 0: int32 | 1: float | 2: int16 | default: float(1)
-        f.write(struct.pack("i", int(DTYPE_SADL.INT32)))
+        data_type = 1 # Float
+        if input_data_types is not None:
+            if 1 not in input_data_types:
+                if 0 in input_data_types:
+                    data_type = 0
+                elif 2 in input_data_types:
+                    data_type = 2
+        f.write(struct.pack("i", int(data_type)))
 
         if verbose:
             print(f"# Nb layers: {len(graph.keys())}")
@@ -1233,6 +1246,11 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
                 if verbose:
                     print("#\t block size", node["additional"]["blocksize"])
                 f.write(struct.pack("i", int(node["additional"]["blocksize"])))
+            elif node["op_type"] == OPTYPE.Clip:
+                if verbose:
+                    print("#\t (", node["additional"]["min"], ", ", node["additional"]["max"], ")")
+                f.write(struct.pack("<f", float(node["additional"]["min"])))
+                f.write(struct.pack("<f", float(node["additional"]["max"])))
             if (
                 node["op_type"] == OPTYPE.Conv2D
                 or node["op_type"] == OPTYPE.Conv2DTranspose
@@ -1508,7 +1526,11 @@ def dumpModel(model_onnx, output_filename, data_layout, verbose, user_annotation
     my_graph, my_inputs, my_outputs = parse_onnx(
         model_onnx_copy, node_annotation, verbose=verbose
     )
-    dump_onnx(my_graph, my_inputs, my_outputs, output_filename, verbose=verbose)
+    input_data_types = list()
+    for inp in model_onnx_copy.graph.input:
+        input_data_types.append(inp.type.tensor_type.elem_type)
+    input_data_types = set(input_data_types)
+    dump_onnx(my_graph, my_inputs, my_outputs, output_filename, verbose=verbose, input_data_types=input_data_types)
     if data_layout == "nchw":
         print(
             "[INFO] in SADL, your inputs and outputs has been changed from NCHW to NHWC"
