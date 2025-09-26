@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2023, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -41,8 +41,8 @@ template<typename T> class Mul : public Layer<T>
 {
 public:
   using Layer<T>::Layer;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
   virtual bool init(const std::vector<Tensor<T> *> &in) override;
@@ -50,7 +50,7 @@ public:
 
 protected:
   virtual bool          loadInternal(std::istream &file, Version v) override;
-  int                   q_ = 0;
+  int                   m_q = 0;
   template<int NN> bool apply_same_dim(std::vector<Tensor<T> *> &in);
   template<int NN> bool apply_singleton(std::vector<Tensor<T> *> &in);
   template<int NN> bool apply_dim2(std::vector<Tensor<T> *> &in);
@@ -59,6 +59,9 @@ protected:
 #if __AVX2__
   bool apply_singleton_simd8(std::vector<Tensor<T> *> &in);
   bool apply_singleton_simd16(std::vector<Tensor<T> *> &in);
+
+  bool apply_same_dim_simd8(std::vector<Tensor<T> *> &in);
+  bool apply_same_dim_simd16(std::vector<Tensor<T> *> &in);
 #endif
   DUMP_MODEL_EXT;
 };
@@ -71,19 +74,24 @@ template<typename T> bool Mul<T>::apply(std::vector<Tensor<T> *> &in)
     std::cerr << "  input aliasing" << std::endl;
     return false;
   }
-  swap(*in[0], out_);
-  out_.border_skip = std::max(out_.border_skip, in[1]->border_skip);
+  swap(*in[0], m_out);
 
-  out_.quantizer -= q_;   // q0-q
-  assert(out_.quantizer >= 0);
-  assert(in[1]->quantizer + q_ >= 0);
+  m_out.quantizer -= m_q;   // q0-q
+  assert(m_out.quantizer >= 0);
+  assert(in[1]->quantizer + m_q >= 0);
 
   const int last = in[0]->dims().back();
+  #if DEBUG_MODEL_ANALYZE
+  std::cout << "\n[ANALYZE] mult (in/out):\t"<<last<<std::endl;
+#endif
   if (last % 16 == 0)
   {
     constexpr int NN = 16;
     if (in[0]->dims() == in[1]->dims())
     {   // product wise
+#if __AVX2__
+      return apply_same_dim_simd16(in);
+#endif
       return apply_same_dim<NN>(in);
     }
     else if (in[1]->size() == 1)
@@ -111,6 +119,9 @@ template<typename T> bool Mul<T>::apply(std::vector<Tensor<T> *> &in)
     constexpr int NN = 8;
     if (in[0]->dims() == in[1]->dims())
     {   // product wise
+#if __AVX2__
+      return apply_same_dim_simd8(in);
+#endif
       return apply_same_dim<NN>(in);
     }
     else if (in[1]->size() == 1)
@@ -163,53 +174,51 @@ template<typename T> bool Mul<T>::apply(std::vector<Tensor<T> *> &in)
 
 template<typename T> template<int NN> bool Mul<T>::apply_same_dim(std::vector<Tensor<T> *> &in)
 {
-  const int shift = in[1]->quantizer + q_;
+  const int shift = in[1]->quantizer + m_q;
 #if __AVX2__ && DEBUG_SIMD
   std::cout << "\n[WARN] generic version mul sameDim (but likely vectorized) " << in[0]->dims() << ' ' << in[1]->dims() << " "
             << in[0]->dims().nbElements() / 1000 << " kMAC" << std::endl;
 #endif   // SIMD
-  // for (auto it0 = out_.begin(), it1 = in[1]->begin(); it0 != out_.end(); ++it0, ++it1) {
   const auto &B = *in[1];
-  const auto N = (out_.size() / NN) * NN;
+  const auto  N = (m_out.size() / NN) * NN;
   for (int k = 0; k < N; ++k)
   {
-    typename ComputationType<T>::type x = out_[k];
+    typename ComputationType<T>::type x = m_out[k];
     x *= B[k];
     COUNTERS_MAC(B[k]);
     ComputationType<T>::quantize(x, shift);
     COUNTERS(x);
     SATURATE(x);
-    out_[k] = (T) x;
+    m_out[k] = (T) x;
   }
   return true;
 }
 
 template<typename T> template<int NN> bool Mul<T>::apply_singleton(std::vector<Tensor<T> *> &in)
 {
-  const int        shift = in[1]->quantizer + q_;
+  const int        shift = in[1]->quantizer + m_q;
   const Tensor<T> &B     = *in[1];
 #if __AVX2__ && DEBUG_SIMD
   std::cout << "[WARN] generic version mul singleton (but likely vectorized) " << in[0]->dims() << ' ' << in[1]->dims() << std::endl;
 #endif   // SIMD
-  const T   value{ B[0] };
-  const auto N = (out_.size() / NN) * NN;
-  //  for (auto it0 = out_.begin(); it0 != out_.end(); ++it0) {
+  const T    value{ B[0] };
+  const auto N = (m_out.size() / NN) * NN;
   for (int k = 0; k < N; ++k)
   {
-    typename ComputationType<T>::type x = out_[k];
+    typename ComputationType<T>::type x = m_out[k];
     x *= value;
     COUNTERS_MAC(value);
     ComputationType<T>::quantize(x, shift);
     COUNTERS(x);
     SATURATE(x);
-    out_[k] = (T) x;
+    m_out[k] = (T) x;
   }
   return true;
 }
 
 template<typename T> template<int NN> bool Mul<T>::apply_dim2(std::vector<Tensor<T> *> &in)
 {
-  const int shift = in[1]->quantizer + q_;
+  const int shift = in[1]->quantizer + m_q;
 
 #if __AVX2__ && DEBUG_SIMD
   std::cout << "[WARN] generic version mul singleton (but likely vectorized) " << in[0]->dims() << ' ' << in[1]->dims() << std::endl;
@@ -221,20 +230,20 @@ template<typename T> template<int NN> bool Mul<T>::apply_dim2(std::vector<Tensor
   for (int n = 0; n < N; ++n)
     for (int i = 0; i < H; ++i)
     {
-      typename ComputationType<T>::type x = out_(n, i);
+      typename ComputationType<T>::type x = m_out(n, i);
       x *= B[i];
       COUNTERS_MAC(B[i]);
       ComputationType<T>::quantize(x, shift);
       COUNTERS(x);
       SATURATE(x);
-      out_(n, i) = (T) x;
+      m_out(n, i) = (T) x;
     }
   return true;
 }
 
 template<typename T> template<int NN> bool Mul<T>::apply_dim3(std::vector<Tensor<T> *> &in)
 {
-  const int shift = in[1]->quantizer + q_;
+  const int shift = in[1]->quantizer + m_q;
 
 #if __AVX2__ && DEBUG_SIMD
   std::cout << "[WARN] generic version mul singleton " << in[0]->dims() << ' ' << in[1]->dims() << std::endl;
@@ -248,20 +257,20 @@ template<typename T> template<int NN> bool Mul<T>::apply_dim3(std::vector<Tensor
     for (int i = 0; i < H; ++i)
       for (int j = 0; j < W; ++j)
       {
-        typename ComputationType<T>::type x = out_(n, i, j);
+        typename ComputationType<T>::type x = m_out(n, i, j);
         x *= B[j];
         COUNTERS_MAC(B[j]);
         ComputationType<T>::quantize(x, shift);
         COUNTERS(x);
         SATURATE(x);
-        out_(n, i, j) = (T) x;
+        m_out(n, i, j) = (T) x;
       }
   return true;
 }
 
 template<typename T> template<int NN> bool Mul<T>::apply_dim4(std::vector<Tensor<T> *> &in)
 {
-  const int shift = in[1]->quantizer + q_;
+  const int shift = in[1]->quantizer + m_q;
 
 #if __AVX2__ && DEBUG_SIMD
   std::cout << "[WARN] generic version mul singleton" << in[0]->dims() << ' ' << in[1]->dims() << std::endl;
@@ -278,13 +287,13 @@ template<typename T> template<int NN> bool Mul<T>::apply_dim4(std::vector<Tensor
       for (int j = 0; j < W; ++j)
         for (int k = 0; k < K; ++k)
         {
-          typename ComputationType<T>::type x = out_(n, i, j, k);
+          typename ComputationType<T>::type x = m_out(n, i, j, k);
           x *= B[k];
           COUNTERS_MAC(B[k]);
           ComputationType<T>::quantize(x, shift);
           COUNTERS(x);
           SATURATE(x);
-          out_(n, i, j, k) = (T) x;
+          m_out(n, i, j, k) = (T) x;
         }
 
   return true;
@@ -296,31 +305,109 @@ template<> inline bool Mul<float>::apply_singleton_simd8(std::vector<Tensor<floa
   using T                = float;
   const Tensor<T> &B     = *in[1];
   const __m256     value = _mm256_set1_ps(B[0]);
-  for (int k = 0; k < out_.size(); k += 8)
+  for (int k = 0; k < m_out.size(); k += 8)
   {
-    float *aptr = out_.data() + k;
+    float *aptr = m_out.data() + k;
     __m256 a    = _mm256_load_ps(aptr);
     __m256 v    = _mm256_mul_ps(a, value);
     _mm256_store_ps(aptr, v);
   }
   return true;
 }
-template<> inline bool Mul<float>::apply_singleton_simd16(std::vector<Tensor<float> *> &in)
+
+template<> inline bool Mul<int16_t>::apply_singleton_simd16(std::vector<Tensor<int16_t> *> &in)
 {
-  return apply_singleton_simd8(in);
+  using T                 = int16_t;
+  const Tensor<T> &B      = *in[1];
+  const int         shift =  in[1]->quantizer + m_q;
+  const __m256i     value = _mm256_set1_epi16(B[0]);
+#if SATURATE_RESULT
+  const __m256i     max   = _mm256_set1_epi32(32767);
+  const __m256i     min   = _mm256_set1_epi32(-32768);
+#endif
+  const __m256i     mask  = _mm256_set1_epi32(65535);
+  for (int64_t k = 0; k < m_out.size(); k += 16)
+  {
+    __m256i *aptr = (__m256i *) (m_out.data() + k);
+    __m256i a    = _mm256_load_si256(aptr);
+    // mul
+    auto lo = _mm256_mullo_epi16(a, value);
+    auto hi = _mm256_mulhi_epi16(a, value);
+    auto lo32 = _mm256_unpacklo_epi16(lo, hi);
+    auto hi32 = _mm256_unpackhi_epi16(lo, hi);
+    auto y0   = _mm256_permute2x128_si256(lo32, hi32, _MM_SHUFFLE(0, 2, 0, 0));
+    auto y1   = _mm256_permute2x128_si256(lo32, hi32, _MM_SHUFFLE(0, 3, 0, 1));
+    // shift
+    auto y0s = _mm256_srai_epi32(y0, shift);
+    auto y1s = _mm256_srai_epi32(y1, shift);
+#if SATURATE_RESULT
+    // clip
+    auto y0c  = _mm256_max_epi32(y0s, min);
+    auto y1c  = _mm256_max_epi32(y1s, min);
+    auto y0c2 = _mm256_min_epi32(y0c, max);
+    auto y1c2 = _mm256_min_epi32(y1c, max);
+#else
+    auto y0c2 = y0s;
+    auto y1c2 = y1s;
+#endif
+    // mask 16bits
+    auto y0p = _mm256_and_si256(y0c2, mask);
+    auto y1p = _mm256_and_si256(y1c2, mask);
+    // repack
+    auto z  = _mm256_packus_epi32(y0p, y1p);
+    auto z2 = _mm256_permute4x64_epi64(z, _MM_SHUFFLE(3, 1, 2, 0));
+    _mm256_store_si256(aptr, z2);
+  }
+  return true;
 }
 
+template<typename T> inline bool Mul<T>::apply_same_dim_simd8(std::vector<Tensor<T> *> &in) { return apply_same_dim<8>(in);}
+template<typename T> inline bool Mul<T>::apply_same_dim_simd16(std::vector<Tensor<T> *> &in) { return apply_same_dim<16>(in);}
 
-
-template<typename T> bool Mul<T>::apply_singleton_simd8(std::vector<Tensor<T> *> &in)
+template<> inline bool Mul<int16_t>::apply_same_dim_simd16(std::vector<Tensor<int16_t> *> &in)
 {
-  return apply_singleton<8>(in);
+
+  const int         shift =  in[1]->quantizer + m_q;
+
+#if !SATURATE_RESULT
+  const __m256i mask  = _mm256_set1_epi32(65535);
+#endif
+
+  for (int64_t k = 0; k < m_out.size(); k += 16)
+  {
+    const __m256i *aptr = (const __m256i *) (m_out.data() + k);
+    const __m256i *bptr = (const __m256i *) (in[1]->data() + k);
+
+    const __m256i  a   = _mm256_load_si256(aptr);
+    const __m256i  b   = _mm256_load_si256(bptr);
+    const __m256i mul0_hi = _mm256_mulhi_epi16(a, b); 
+    const __m256i mul0_lo = _mm256_mullo_epi16(a, b); 
+            
+    const __m256i mul0_up_lo = _mm256_unpacklo_epi16(mul0_lo, mul0_hi);
+    const __m256i mul0_up_hi = _mm256_unpackhi_epi16(mul0_lo, mul0_hi);
+
+    const __m256i sf_l= _mm256_srai_epi32(mul0_up_lo, shift);
+    const __m256i sf_h= _mm256_srai_epi32(mul0_up_hi, shift);
+
+#if SATURATE_RESULT
+    const  __m256i sf16= _mm256_packs_epi32(sf_l, sf_h); 
+#else
+    const __m256i y0p = _mm256_and_si256(sf_l, mask);
+    const __m256i y1p = _mm256_and_si256(sf_h, mask);
+    const __m256i sf16  = _mm256_packus_epi32(y0p , y1p );
+#endif
+
+    _mm256_store_si256((__m256i *) aptr, sf16);
+  }
+
+  return true;
 }
 
-template<typename T> bool Mul<T>::apply_singleton_simd16(std::vector<Tensor<T> *> &in)
-{
-  return apply_singleton<16>(in);
-}
+template<> inline bool Mul<float>::apply_singleton_simd16(std::vector<Tensor<float> *> &in) { return apply_singleton_simd8(in); }
+
+template<typename T> bool Mul<T>::apply_singleton_simd8(std::vector<Tensor<T> *> &in) { return apply_singleton<8>(in); }
+
+template<typename T> bool Mul<T>::apply_singleton_simd16(std::vector<Tensor<T> *> &in) { return apply_singleton<16>(in); }
 #endif
 // data in in[0]
 // bias in in[1]
@@ -351,23 +438,23 @@ template<typename T> bool Mul<T>::init(const std::vector<Tensor<T> *> &in)
     if (in[0]->dims().back() != in[1]->dims().back())
       return false;
   }
-  else if (in[0]->dims().size()>=2 && in[1]->size() == in[0]->dims().back()) {
-
+  else if (in[0]->dims().size() >= 2 && in[1]->size() == in[0]->dims().back())
+  {
   }
   else
   {
     if (!(in[0]->dims() == in[1]->dims()))
       return false;
   }
-  out_.resize(in[0]->dims());
-  initDone_ = true;
+  m_out.resize(in[0]->dims());
+  m_initDone = true;
   return true;
 }
 
 template<typename T> bool Mul<T>::loadInternal(std::istream &file, Version v)
 {
-  file.read((char *) &q_, sizeof(q_));
-  SADL_DBG(std::cout << "  - q: " << q_ << std::endl);
+  file.read((char *) &m_q, sizeof(m_q));
+  SADL_DBG(std::cout << "  - q: " << m_q << std::endl);
 
   return true;
 }

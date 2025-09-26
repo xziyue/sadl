@@ -41,8 +41,8 @@ template<typename T> class Clip : public Layer<T>
 {
 public:
   using Layer<T>::Layer;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
   T min_v, max_v;
 
 
@@ -72,14 +72,14 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
   //  shift1=0;
   //  qfinal=in[1]->quantizer;
   //}
-  swap(*in[0], out_);
+  swap(*in[0], m_out);
   // adapt output width to second input (which are the bias) in order to be able to rescale as desired the input
   //out_.quantizer =qfinal;
 
   typename ComputationType<T>::type cur_min = (typename ComputationType<T>::type)min_v;
   typename ComputationType<T>::type cur_max = (typename ComputationType<T>::type)max_v;
 
-  for (auto it0 = out_.begin(); it0 != out_.end(); ++it0)
+  for (auto it0 = m_out.begin(); it0 != m_out.end(); ++it0)
   {
     typename ComputationType<T>::type z = *it0;
     z = *it0;
@@ -105,8 +105,8 @@ template<typename T> bool Clip<T>::init(const std::vector<Tensor<T> *> &in)
 
   // either broadcast from a tensor of size [n] (use when input is Const) or [1,n]
   // of add if same dimensions
-  out_.resize(in[0]->dims());
-  initDone_ = true;
+  m_out.resize(in[0]->dims());
+  m_initDone = true;
   return true;
 }
 

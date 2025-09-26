@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2023, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -42,7 +42,7 @@ using namespace std;
 
 namespace
 {
-template<typename T> void infer(const string &filename)
+template<typename T> void infer(const string &filename,int override)
 {
   sadl::Model<T> model;
   ifstream       file(filename, ios::binary);
@@ -53,15 +53,27 @@ template<typename T> void infer(const string &filename)
     exit(-1);
   }
 
-  //  sadl::Tensor<T>::skip_border = true;
   vector<sadl::Tensor<T>> inputs = model.getInputsTemplate();
   // fill with 1
-  for(auto &t: inputs) {
-      T v=1<<(t.quantizer);
-      for(auto &x: t) x=v;
+  for (auto &t: inputs)
+  {
+    T v = static_cast<T>(1 << (t.quantizer));
+    for (auto &x: t)
+      x = v;
   }
   cout << "[INFO] Model initilization" << endl;
 
+  if (override > 1) {
+      for(auto &t: inputs) {
+          auto d=t.dims();
+          if (d.size() >= 3)
+          {
+            d[1] = override;
+            d[2] = override;
+            t.resize(d);
+          }
+      }
+  }
   if (!model.init(inputs))
   {
     cerr << "[ERROR] issue during initialization" << endl;
@@ -82,7 +94,19 @@ template<typename T> void infer(const string &filename)
   cout << "[INFO] " << stat.op << " OPs" << endl;
   cout << "[INFO] " << stat.mac << " MACs" << endl;
   cout << "[INFO] " << stat.overflow << " overflow" << endl;
-  //cout << "[INFO] " << stat.mac_nz << " MACs non 0" << endl;
+  cout << "[INFO] " << stat.mac_nz << " MACs non 0" << endl;
+
+  // nb prms in const layers
+  auto v=model.getLayersId();
+  int64_t nb_prms=0;
+  for(const auto id: v) {
+      auto &L=model.getLayer(id);
+      if (L.layer->op()==sadl::layers::OperationType::Const) {
+          sadl::layers::Const<T> *lconst=dynamic_cast<sadl::layers::Const<T> *>(L.layer.get());
+          nb_prms+=lconst->output().size();
+      }
+  }
+  cout << "[INFO] " << nb_prms<<" parameters"<<endl;
   cout << "[INFO] ---------------------------------" << endl;
 }
 
@@ -90,21 +114,32 @@ template<typename T> void infer(const string &filename)
 
 int main(int argc, char **argv)
 {
-  if (argc != 2)
+
+    if (argc != 2 && argc != 3)
   {
-    cout << "[ERROR] count_mac filename_model" << endl;
+    cout << "[ERROR] count_mac filename_model [override size]" << endl;
     return 1;
   }
 
   const string filename_model = argv[1];
+  int override=-1;
+  if (argc==3) override=atoi(argv[2]);
 
   sadl::layers::TensorInternalType::Type type_model = getModelType(filename_model);
   switch (type_model)
   {
-  case sadl::layers::TensorInternalType::Float: infer<float>(filename_model); break;
-  case sadl::layers::TensorInternalType::Int32: infer<int32_t>(filename_model); break;
-  case sadl::layers::TensorInternalType::Int16: infer<int16_t>(filename_model); break;
-  default: cerr << "[ERROR] unsupported type" << endl; exit(-1);
+  case sadl::layers::TensorInternalType::Float:
+    infer<float>(filename_model,override);
+    break;
+  case sadl::layers::TensorInternalType::Int32:
+    infer<int32_t>(filename_model,override);
+    break;
+  case sadl::layers::TensorInternalType::Int16:
+    infer<int16_t>(filename_model,override);
+    break;
+  default:
+    cerr << "[ERROR] unsupported type" << endl;
+    exit(-1);
   }
 
   return 0;

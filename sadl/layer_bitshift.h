@@ -41,8 +41,8 @@ template<typename T> class BitShift : public Layer<T>
 {
 public:
   using Layer<T>::Layer;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
 
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
@@ -75,7 +75,7 @@ template<typename T> bool BitShift<T>::apply(std::vector<Tensor<T> *> &in)
   //  shift1=0;
   //  qfinal=in[1]->quantizer;
   //}
-  swap(*in[0], out_);
+  swap(*in[0], m_out);
   // adapt output width to second input (which are the bias) in order to be able to rescale as desired the input
   //out_.quantizer =qfinal;
 
@@ -95,7 +95,7 @@ template<typename T> bool BitShift<T>::apply(std::vector<Tensor<T> *> &in)
         for (int j = 0; j < W; ++j)
           for (int k = 0; k < K; ++k)
           {
-            typename ComputationType<T>::type z = out_(n, i, j, k);
+            typename ComputationType<T>::type z = m_out(n, i, j, k);
             //ComputationType<T>::quantize(z, shift);
             if constexpr (std::is_same<T, float>::value)
             {
@@ -116,7 +116,7 @@ template<typename T> bool BitShift<T>::apply(std::vector<Tensor<T> *> &in)
             }
             COUNTERS(z);
             SATURATE(z);
-            out_(n, i, j, k) = z;
+            m_out(n, i, j, k) = z;
           }
   }
 
@@ -141,8 +141,8 @@ template<typename T> bool BitShift<T>::init(const std::vector<Tensor<T> *> &in)
   {
     return false;
   }
-  out_.resize(in[0]->dims());
-  initDone_ = true;
+  m_out.resize(in[0]->dims());
+  m_initDone = true;
   return true;
 }
 

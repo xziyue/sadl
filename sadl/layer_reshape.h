@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2024, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -41,8 +41,8 @@ template<typename T> class Reshape : public Layer<T>
 {
 public:
   using Layer<T>::Layer;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
   virtual bool init(const std::vector<Tensor<T> *> &in) override;
@@ -58,9 +58,9 @@ template<typename T> bool Reshape<T>::apply(std::vector<Tensor<T> *> &in)
   assert(in.size() == 2);
   // second layer is reshape prms
   // assert(in[1]->dims().size()==2);
-  assert(in[0]->size() == out_.size());
+  assert(in[0]->size() == m_out.size());
   // resize done at init
-  swapData(*in[0], out_);
+  swapData(*in[0], m_out);
 
   return true;
 }
@@ -74,21 +74,39 @@ template<typename T> bool Reshape<T>::init(const std::vector<Tensor<T> *> &in)
   if (in[1]->dims().size() != 1)
     return false;
   Dimensions dim;
-  dim.resize((int)in[1]->size());
-  if (!std::is_same<float,T>::value&&in[1]->quantizer!=0) {
-      std::cerr << "[ERROR] quantizer on reshape dimensions data layer" << std::endl;
-      return false;
+  dim.resize((int) in[1]->size());
+  if (!std::is_same<float, T>::value && in[1]->quantizer != 0)
+  {
+    std::cerr << "[ERROR] quantizer on reshape dimensions data layer" << std::endl;
+    return false;
   }
+  int cnt=0;
+  for (int k = 0; k < in[1]->size(); ++k)
+  {
+    if ((*in[1]) (k) == -1) ++cnt;
+  }
+  if (cnt>=2) // to be  checked
+  {
+    std::cerr << "[ERROR] more than one -1" << std::endl;
+    return false;
+  }
+  int pos=0;  
   for (int k = 0; k < in[1]->size(); ++k)
   {
     if ((*in[1]) (k) == -1)
-    {   // keep dim of org
-      dim[k] = in[0]->dims()[k];
+    { 
+      dim[k] = 1; 
+      pos = k;
     }
     else
     {
       dim[k] = (int) ((*in[1]) (k));
     }
+  }
+  //
+  if (cnt==1) {
+    assert(dim.nbElements()!=0);
+    dim[pos]=(int)(in[0]->dims().nbElements()/dim.nbElements());
   }
   if (dim.nbElements() != in[0]->dims().nbElements())
   {
@@ -101,15 +119,12 @@ template<typename T> bool Reshape<T>::init(const std::vector<Tensor<T> *> &in)
     return false;
   }
   SADL_DBG(std::cout << "  - new shape: " << dim << std::endl);
-  out_.resize(dim);
-  initDone_ = true;
+  m_out.resize(dim);
+  m_initDone = true;
   return true;
 }
 
-template<typename T> bool Reshape<T>::loadInternal(std::istream &, Version)
-{
-  return true;
-}
+template<typename T> bool Reshape<T>::loadInternal(std::istream &, Version) { return true; }
 
 }   // namespace layers
 }   // namespace sadl

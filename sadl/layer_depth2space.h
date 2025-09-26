@@ -41,8 +41,8 @@ template<typename T> class Depth2Space : public Layer<T>
 {
 public:
   using Layer<T>::Layer;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
   virtual bool init(const std::vector<Tensor<T> *> &in) override;
@@ -96,9 +96,9 @@ template<typename T> void Depth2Space<T>::process_depth2space(Tensor<T> &in, Ten
 template<typename T> bool Depth2Space<T>::apply(std::vector<Tensor<T> *> &in)
 {
   assert(in.size() == 1);
-  assert(in[0]->size() == out_.size());
+  assert(in[0]->size() == m_out.size());
 
-  process_depth2space(*in[0], out_, blocksize);
+  process_depth2space(*in[0], m_out, blocksize);
   // resize done at init
   //swapData(*in[0], out_);
 
@@ -114,8 +114,8 @@ template<typename T> bool Depth2Space<T>::init(const std::vector<Tensor<T> *> &i
   dim_[1] *= blocksize;
   dim_[2] *= blocksize;
   dim_[3] /= (blocksize * blocksize);
-  out_.resize(dim_);
-  initDone_ = true;
+  m_out.resize(dim_);
+  m_initDone = true;
   return true;
 }
 

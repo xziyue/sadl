@@ -41,8 +41,8 @@ template<typename T> class Abs : public Layer<T>
 {
 public:
   using Layer<T>::Layer;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
   virtual bool init(const std::vector<Tensor<T> *> &in) override;
@@ -55,10 +55,10 @@ protected:
 template<typename T> bool Abs<T>::apply(std::vector<Tensor<T> *> &in)
 {
   assert(in.size() == 1);
-  assert(in[0]->dims() == out_.dims());
+  assert(in[0]->dims() == m_out.dims());
 
-  swap(*in[0], out_);
-  for (auto &x: out_)
+  swap(*in[0], m_out);
+  for (auto &x: m_out)
     x = (x < 0) ? -x : x;
   return true;
 }
@@ -67,8 +67,8 @@ template<typename T> bool Abs<T>::init(const std::vector<Tensor<T> *> &in)
 {
   if (in.size() != 1)
     return false;
-  out_.resize(in[0]->dims());
-  initDone_ = true;
+  m_out.resize(in[0]->dims());
+  m_initDone = true;
   return true;
 }
 

@@ -117,7 +117,12 @@ A script test is available to test all programs:
 ./sample/sample_test.sh
 ```
 
-
+## Convert old model
+A simple program is provided in sample which can convert old SADL models  to current version.
+```shell
+./sample/update_model_version old_model.sadl new_mdeol.sadl
+```
+ 
 ## Validation instruction
 
 
@@ -129,7 +134,7 @@ This part shows the model load issues and information on all layers parameters.
 ```shell
 [INFO] == start model loading ==
 [INFO] start model loading
-[INFO] read magic SADL0001
+[INFO] read magic SADL0004
 [INFO] Model type: 1
 [INFO] Num layers: 38
 [INFO] input id: 0 

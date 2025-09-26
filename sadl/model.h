@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2024, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -47,39 +47,49 @@ namespace sadl
 
 template<typename T> class Model
 {
-private:
+public:
   struct LayerData
   {
     std::unique_ptr<layers::Layer<T>> layer;
     std::vector<Tensor<T> *>          inputs;
   };
-  std::vector<LayerData>                     data_;
-  int32_t                                    nb_inputs_       = 0;
+private:
+  std::vector<LayerData>                     m_data;
+  int32_t                                    m_nb_inputs       = 0;
   static constexpr int                       kMaxInputByLayer = 2;
-  static constexpr int                       kMaxLayers       = 1024;
+  static constexpr int                       kMaxLayers       = 8192;
   std::vector<typename layers::Layer<T>::Id> getLayerIdsWithInput(typename layers::Layer<T>::Id id) const;
   void                                       insertCopyLayers();
   void                                       reshapeConv2DFilters();
   void                                       reshapeMatrix();
-  LayerData &                                getLayer(const typename layers::Layer<T>::Id &id);
-  Version                                    version_ = Version::unknown;
-  std::vector<typename layers::Layer<T>::Id> ids_input, ids_output;
-  bool                                       initDone_ = false;
-
+  Version                                    m_version = Version::unknown;
+  std::vector<typename layers::Layer<T>::Id> m_ids_input, m_ids_output;
+  bool                                       m_initDone = false;
+  bool                                       m_sparsityComputed = false;
+  std::string                                m_info;
+  void                                       activateLayer(typename layers::Layer<T>::Id id);
 public:
   bool             load(std::istream &in);
   bool             init(std::vector<Tensor<T>> &in);
   bool             apply(std::vector<Tensor<T>> &in);   // change input for optiz
-  const Tensor<T> &result(int idx_out = 0) const { return getLayer(ids_output[idx_out]).layer->output(); }
+  void             activateOutput(const std::vector<char> &output_activated);
+  const Tensor<T> &result(int idx_out = 0) const { return getLayer(m_ids_output[idx_out]).layer->output(); }
 
   // aditionnal info
   std::vector<Tensor<T>>                            getInputsTemplate() const;
-  const std::vector<typename layers::Layer<T>::Id> &getIdsOutput() const { return ids_output; }
-  int                                               nbOutputs() const { return ids_output.size(); }
+  const std::vector<typename layers::Layer<T>::Id> &getIdsOutput() const { return m_ids_output; }
+  size_t                                            nbOutputs() const { return m_ids_output.size(); }
   std::vector<typename layers::Layer<T>::Id>        getLayersId() const;
   const LayerData &                                 getLayer(const typename layers::Layer<T>::Id &id) const;
-  Version                                           version() const { return version_; }
+  LayerData &                                       getLayer(const typename layers::Layer<T>::Id &id);
+  Version                                           version() const { return m_version; }
+  const std::string &                               info() const { return m_info; }
 
+#if SPARSE_SUPPORT
+  bool             compute_sparsity(std::vector<Tensor<T>>& in);
+  float sparsity_threshold      = kSparsifyThreshold;
+  float sparsity_size_threshold = kSparsifySizeThreshold;
+#endif
 #if DEBUG_COUNTERS
   struct Stat
   {
@@ -90,18 +100,21 @@ public:
   };
   void resetCounters();
   Stat printOverflow(bool printinfo = false) const;
-
 #endif
 
-  DUMP_MODEL_EXT;
+  DUMP_MODEL_EXT_BASE;
 };
 
 template<typename T> std::unique_ptr<layers::Layer<T>> createLayer(int32_t id, layers::OperationType::Type op)
 {
   switch (op)
   {
-  case layers::OperationType::Copy: return std::unique_ptr<layers::Layer<T>>(new layers::Copy<T>{ id, op }); break;
-  case layers::OperationType::Const: return std::unique_ptr<layers::Layer<T>>(new layers::Const<T>{ id, op }); break;
+  case layers::OperationType::Copy:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Copy<T>{ id, op });
+    break;
+  case layers::OperationType::Const:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Const<T>{ id, op });
+    break;
   case layers::OperationType::Placeholder:
     return std::unique_ptr<layers::Layer<T>>(new layers::Placeholder<T>{ id, op });
     break;
@@ -111,19 +124,33 @@ template<typename T> std::unique_ptr<layers::Layer<T>> createLayer(int32_t id, l
   case layers::OperationType::Identity:
     return std::unique_ptr<layers::Layer<T>>(new layers::Identity<T>{ id, op });
     break;
-  case layers::OperationType::MatMul: return std::unique_ptr<layers::Layer<T>>(new layers::MatMul<T>{ id, op }); break;
+  case layers::OperationType::MatMul:
+    return std::unique_ptr<layers::Layer<T>>(new layers::MatMul<T>{ id, op });
+    break;
   case layers::OperationType::BiasAdd:
     return std::unique_ptr<layers::Layer<T>>(new layers::BiasAdd<T>{ id, op });
     break;
-  case layers::OperationType::Conv2D: return std::unique_ptr<layers::Layer<T>>(new layers::Conv2D<T>{ id, op }); break;
-  case layers::OperationType::Conv2DTranspose: return std::unique_ptr<layers::Layer<T>>(new layers::Conv2DTranspose<T>{ id, op }); break;
-  case layers::OperationType::Add: return std::unique_ptr<layers::Layer<T>>(new layers::Add<T>{ id, op }); break;
-  case layers::OperationType::Relu: return std::unique_ptr<layers::Layer<T>>(new layers::Relu<T>{ id, op }); break;
+  case layers::OperationType::Conv2D:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Conv2D<T>{ id, op });
+    break;
+  case layers::OperationType::Conv2DTranspose:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Conv2DTranspose<T>{ id, op });
+    break;
+  case layers::OperationType::Add:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Add<T>{ id, op });
+    break;
+  case layers::OperationType::Relu:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Relu<T>{ id, op });
+    break;
   case layers::OperationType::MaxPool:
     return std::unique_ptr<layers::Layer<T>>(new layers::MaxPool<T>{ id, op });
     break;
-  case layers::OperationType::Mul: return std::unique_ptr<layers::Layer<T>>(new layers::Mul<T>{ id, op }); break;
-  case layers::OperationType::Concat: return std::unique_ptr<layers::Layer<T>>(new layers::Concat<T>{ id, op }); break;
+  case layers::OperationType::Mul:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Mul<T>{ id, op });
+    break;
+  case layers::OperationType::Concat:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Concat<T>{ id, op });
+    break;
   case layers::OperationType::Maximum:
     return std::unique_ptr<layers::Layer<T>>(new layers::Maximum<T>{ id, op });
     break;
@@ -136,13 +163,68 @@ template<typename T> std::unique_ptr<layers::Layer<T>> createLayer(int32_t id, l
   case layers::OperationType::Flatten:
     return std::unique_ptr<layers::Layer<T>>(new layers::Flatten<T>{ id, op });
     break;
-  case layers::OperationType::Shape: return std::unique_ptr<layers::Layer<T>>(new layers::Shape<T>{ id, op }); break;
-  case layers::OperationType::Expand: return std::unique_ptr<layers::Layer<T>>(new layers::Expand<T>{ id, op }); break;
-  case layers::OperationType::Clip: return std::unique_ptr<layers::Layer<T>>(new layers::Clip<T>{ id, op }); break;
-  case layers::OperationType::BitShift: return std::unique_ptr<layers::Layer<T>>(new layers::BitShift<T>{ id, op }); break;
-  case layers::OperationType::Depth2Space: return std::unique_ptr<layers::Layer<T>>(new layers::Depth2Space<T>{ id, op }); break;
-  case layers::OperationType::Abs: return std::unique_ptr<layers::Layer<T>>(new layers::Abs<T>{ id, op }); break;
-  case layers::OperationType::OperationTypeCount: break;   // no default on purpose
+  case layers::OperationType::Clip: 
+    return std::unique_ptr<layers::Layer<T>>(new layers::Clip<T>{ id, op });
+  case layers::OperationType::BitShift: 
+    return std::unique_ptr<layers::Layer<T>>(new layers::BitShift<T>{ id, op });
+  case layers::OperationType::Depth2Space: 
+    return std::unique_ptr<layers::Layer<T>>(new layers::Depth2Space<T>{ id, op });
+  case layers::OperationType::Abs: 
+    return std::unique_ptr<layers::Layer<T>>(new layers::Abs<T>{ id, op });
+  case layers::OperationType::Shape:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Shape<T>{ id, op });
+    break;
+  case layers::OperationType::Expand:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Expand<T>{ id, op });
+    break;
+  case layers::OperationType::Slice:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Slice<T>{ id, op });
+    break;
+  case layers::OperationType::PReLU:
+    return std::unique_ptr<layers::Layer<T>>(new layers::PReLU<T>{ id, op });
+    break;
+  case layers::OperationType::ScatterND:
+    return std::unique_ptr<layers::Layer<T>>(new layers::ScatterND<T>{ id, op });
+    break;
+  case layers::OperationType::GridSample:
+    return std::unique_ptr<layers::Layer<T>>(new layers::GridSample<T>{ id, op });
+    break;
+  case layers::OperationType::Resize:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Resize<T>{ id, op });
+    break;
+  case layers::OperationType::Compare:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Compare<T>{ id, op });
+    break;
+  case layers::OperationType::Where:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Where<T>{ id, op });
+    break;
+  case layers::OperationType::Minimum:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Minimum<T>{ id, op });
+    break;
+  case layers::OperationType::AveragePool:
+    return std::unique_ptr<layers::Layer<T>>(new layers::AveragePool<T>{ id, op });
+    break;
+  case layers::OperationType::ReduceMean:
+    return std::unique_ptr<layers::Layer<T>>(new layers::ReduceMean<T>{ id, op });
+    break;    
+  case layers::OperationType::Tile:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Tile<T>{ id, op });
+    break;
+  case layers::OperationType::Pad:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Pad<T>{ id, op });
+    break;
+  case layers::OperationType::OperationTypeCount:
+    std::cerr << "[ERROR] unknown layer " << op << std::endl;
+    exit(-1);
+    break;   // no default on purpose
+  case layers::OperationType::OperationExperimentalStart:
+    std::cerr << "[ERROR] unknown layer " << op << std::endl;
+    exit(-1);
+    break;   // no default on purpose
+  case layers::OperationType::OperationExperimentalEnd:
+    std::cerr << "[ERROR] unknown layer " << op << std::endl;
+    exit(-1);
+    break;   // no default on purpose
   }
   std::cerr << "[ERROR] unknown layer " << op << std::endl;
   exit(-1);
@@ -155,7 +237,19 @@ template<typename T> bool Model<T>::load(std::istream &file)
     std::cerr << "[ERROR] Pb reading model" << std::endl;
     return false;
   }
+  // reset model
+  m_info.clear();
 
+  // clear current object
+  m_data.clear();
+  m_nb_inputs = 0;
+  m_version   = Version::unknown;
+  m_ids_input.clear();
+  m_ids_output.clear();
+  m_initDone = false;
+#if DEBUG_COUNTERS
+  resetCounters();
+#endif
   SADL_DBG(std::cout << "[INFO] == start model loading ==" << std::endl);
   char magic[9];
   file.read(magic, 8);
@@ -169,7 +263,28 @@ template<typename T> bool Model<T>::load(std::istream &file)
   }
   else if (magic_s == "SADL0002")
   {
-    version_ = Version::sadl02;
+    m_version = Version::sadl02;
+#if DEBUG_PRINT
+    std::cout << "[WARNING] SADL02 version model, please upgrade to SADL04" << std::endl;
+#endif
+  }
+  else if (magic_s == "SADL0003")
+  {
+    m_version = Version::sadl03;
+#if DEBUG_PRINT
+    std::cout << "[WARNING] SADL03 version model, please upgrade to SADL04" << std::endl;
+#endif
+  }
+  else if (magic_s == "SADL0004")
+  {
+    m_version = Version::sadl04;
+#if DEBUG_PRINT
+    std::cout << "[WARNING] SADL04 version model, please upgrade to SADL05" << std::endl;
+#endif
+  }
+  else if (magic_s == "SADL0005")
+  {
+    m_version = Version::sadl05;
   }
   else
   {
@@ -185,16 +300,28 @@ template<typename T> bool Model<T>::load(std::istream &file)
   {
     int32_t x = 0;
     file.read((char *) &x, sizeof(int32_t));
-    if ((std::is_same<T, float>::value && x != layers::TensorInternalType::Float)
-        || (std::is_same<T, int32_t>::value && x != layers::TensorInternalType::Int32)
+    if ((std::is_same<T, float>::value && x != layers::TensorInternalType::Float) || (std::is_same<T, int32_t>::value && x != layers::TensorInternalType::Int32)
         || (std::is_same<T, int16_t>::value && x != layers::TensorInternalType::Int16))
     {
-      std::cerr << "[ERROR] wrong model type and Model<T>" << std::endl;
+      std::cerr << "[ERROR] wrong model type and Model<T> " << std::endl;
       return false;
     }
     SADL_DBG(std::cout << "[INFO] Model type: " << (int) x << std::endl);
   }
 
+  if (m_version >= Version::sadl05 ) {
+    int16_t x = 0;
+    file.read((char *) &x, sizeof(int16_t));
+    if (x > 0)
+    {
+      std::vector<char> v;
+      v.resize(x + 1);
+      v[x] = 0;
+      file.read(v.data(), sizeof(char) * x);
+      m_info = std::string{ v.data() };
+    }
+    SADL_DBG(std::cout << "[INFO] Model info: '" << m_info << "'" << std::endl);
+  }
   int32_t nb_layers = 0;
   file.read((char *) &nb_layers, sizeof(int32_t));
   SADL_DBG(std::cout << "[INFO] Num layers: " << nb_layers << std::endl);
@@ -203,31 +330,35 @@ template<typename T> bool Model<T>::load(std::istream &file)
     std::cerr << "[ERROR] Pb reading model: nb layers " << nb_layers << std::endl;
     return false;
   }
-  data_.clear();
-  data_.resize(nb_layers);
+  m_data.clear();
+  m_data.resize(nb_layers);
 
   {
     int32_t nb;
     file.read((char *) &nb, sizeof(int32_t));
-    ids_input.resize(nb);
-    file.read((char *) ids_input.data(), sizeof(int32_t) * nb);
+    m_ids_input.resize(nb);
+    file.read((char *) m_ids_input.data(), sizeof(int32_t) * nb);
     file.read((char *) &nb, sizeof(int32_t));
-    ids_output.resize(nb);
-    file.read((char *) ids_output.data(), sizeof(int32_t) * nb);
+    m_ids_output.resize(nb);
+    file.read((char *) m_ids_output.data(), sizeof(int32_t) * nb);
     SADL_DBG(std::cout << "[INFO] input id: ");
-    for (auto id: ids_input)
+    for (auto id: m_ids_input)
     {
       SADL_DBG(std::cout << id << ' ');
       (void) id;
     }
     SADL_DBG(std::cout << std::endl);
     SADL_DBG(std::cout << "[INFO] output id: ");
-    for (auto id: ids_output)
+    for (auto id: m_ids_output)
     {
       SADL_DBG(std::cout << id << ' ');
       (void) id;
     }
     SADL_DBG(std::cout << std::endl);
+  }
+  if (m_version >= Version::sadl05)
+  {
+    file.read((char*)&m_sparsityComputed, sizeof(m_sparsityComputed));
   }
 
   for (int k = 0; k < nb_layers; ++k)
@@ -236,23 +367,27 @@ template<typename T> bool Model<T>::load(std::istream &file)
     file.read((char *) &id, sizeof(int32_t));
     int32_t op = 0;
     file.read((char *) &op, sizeof(int32_t));
-    if (!(op > 0 && op < layers::OperationType::OperationTypeCount))
+    if (!(op > 0 && op < layers::OperationType::OperationTypeCount)
+        && !(op > layers::OperationType::OperationExperimentalStart && op < layers::OperationType::OperationExperimentalEnd+1)) // +1 to avoid warning
     {
       std::cerr << "[ERROR] Pb reading model: layer op " << op << std::endl;
       return false;
     }
-    SADL_DBG(std::cout << "[INFO] id: " << id << " op " << ' ' << layers::opName((layers::OperationType::Type) op)
-                       << std::endl);   // opName((layers::OperationType::Type)op)<<std::endl);
-    data_[k].layer = createLayer<T>(id, (layers::OperationType::Type) op);
-    data_[k].inputs.clear();
-    if (!data_[k].layer->load(file, version_))
+    SADL_DBG(std::cout << "[INFO] id: " << id << " op " << ' ' << layers::opName((layers::OperationType::Type) op) << std::endl);
+    if (op > layers::OperationType::OperationExperimentalStart)
     {
-      data_.clear();
+      SADL_DBG(std::cout << "[WARN] experimental layer " << std::endl);
+    }
+    m_data[k].layer = createLayer<T>(id, (layers::OperationType::Type) op);
+    m_data[k].inputs.clear();
+    if (!m_data[k].layer->load(file, m_version))
+    {
+      m_data.clear();
       return false;
     }
-  }
+    }
 
-  if (data_.empty())
+  if (m_data.empty())
   {
     std::cerr << "[ERROR] Pb reading model: no layer" << std::endl;
     return false;
@@ -294,23 +429,28 @@ template<typename T> bool Model<T>::init(std::vector<Tensor<T>> &in)
 #endif
   SADL_DBG(std::cout << "[INFO] use swapped tensor" << std::endl);
 
-  if (data_.empty())
+  if (m_data.empty())
   {
     std::cerr << "[ERROR] Empty model" << std::endl;
     return false;
   }
-  nb_inputs_ = (int) in.size();
-  if (nb_inputs_ != (int) ids_input.size())
+  m_nb_inputs = (int) in.size();
+  if (m_nb_inputs != (int) m_ids_input.size())
   {
     std::cerr << "[ERROR] inconsistent input dimension" << std::endl;
     return false;
   }
-  if (initDone_) {
+  if (m_initDone)
+  {
     // reset initdone of layers
-    for(auto &L: data_) {
-      L.layer->initDone_ = false;
+    for (auto &L: m_data)
+    {
+      L.layer->m_initDone = false;
+      L.layer->m_torun = true;
     }
-  } else {
+  }
+  else
+  {
     insertCopyLayers();
     reshapeConv2DFilters();
     reshapeMatrix();
@@ -318,9 +458,9 @@ template<typename T> bool Model<T>::init(std::vector<Tensor<T>> &in)
   // first solve inputs for placeholders (the inputs)
   bool ok               = true;
   int  placeholders_cnt = 0;
-  for (int layer_cnt = 0; layer_cnt < (int) data_.size() && ok; ++layer_cnt)
+  for (int layer_cnt = 0; layer_cnt < (int) m_data.size() && ok; ++layer_cnt)
   {
-    if (data_[layer_cnt].layer->op() == layers::OperationType::Placeholder)
+    if (m_data[layer_cnt].layer->op() == layers::OperationType::Placeholder)
     {
       if (placeholders_cnt >= (int) in.size())
       {
@@ -328,7 +468,7 @@ template<typename T> bool Model<T>::init(std::vector<Tensor<T>> &in)
         ok = false;
         break;
       }
-      if (data_[layer_cnt].layer->inputsId().size() != 0)
+      if (m_data[layer_cnt].layer->inputsId().size() != 0)
       {
         std::cerr << "[ERROR] placeholders should have only 0 input" << std::endl;
         ok = false;
@@ -336,10 +476,10 @@ template<typename T> bool Model<T>::init(std::vector<Tensor<T>> &in)
       }
       std::vector<Tensor<T> *> v = { &in[placeholders_cnt] };
       ++placeholders_cnt;
-      data_[layer_cnt].layer->init(v);
-      SADL_DBG(std::cout << "[INFO] init layer " << data_[layer_cnt].layer->id() << ' '
-                         << layers::opName((layers::OperationType::Type) (data_[layer_cnt].layer->op())) << ' '
-                         << data_[layer_cnt].layer->name() << " out="<<data_[layer_cnt].layer->out_.dims()<<std::endl);
+      m_data[layer_cnt].layer->init(v);
+      SADL_DBG(std::cout << "[INFO] init layer " << m_data[layer_cnt].layer->id() << ' '
+                         << layers::opName((layers::OperationType::Type) (m_data[layer_cnt].layer->op())) << ' ' << m_data[layer_cnt].layer->name()
+                         << " out=" << m_data[layer_cnt].layer->m_out.dims() << std::endl);
     }
   }
   if (!ok)
@@ -349,48 +489,77 @@ template<typename T> bool Model<T>::init(std::vector<Tensor<T>> &in)
     std::cerr << "[ERROR] less placeholders than inputs" << std::endl;
     return false;
   }
-  // then solve inputs of other layers: make the link between id of inputs and
-  // tensor ptr then solve inputs of other layers: make the link between id of
-  // inputs and tensor ptr
-  for (int layer_cnt = 0; layer_cnt < (int) data_.size() && ok; ++layer_cnt)
+
+  // then solve inputs of other layers: make the link between id of inputs and tensor ptr
+  for (int layer_cnt = 0; layer_cnt < (int) m_data.size() && ok; ++layer_cnt)
   {
-    if (data_[layer_cnt].layer->op() == layers::OperationType::Placeholder)
+    if (m_data[layer_cnt].layer->op() == layers::OperationType::Placeholder)
       continue;
-    int nb_inputs = (int) data_[layer_cnt].layer->inputsId().size();
-    data_[layer_cnt].inputs.resize(nb_inputs);
+    int nb_inputs = (int) m_data[layer_cnt].layer->inputsId().size();
+    m_data[layer_cnt].inputs.resize(nb_inputs);
     std::vector<layers::OperationType::Type> op_type(nb_inputs);
     for (int inputs_cnt = 0; inputs_cnt < nb_inputs; ++inputs_cnt)
     {
-      typename layers::Layer<T>::Id id_input = data_[layer_cnt].layer->inputsId()[inputs_cnt];
+      typename layers::Layer<T>::Id id_input = m_data[layer_cnt].layer->inputsId()[inputs_cnt];
       auto &                        L        = getLayer(id_input);
       if (!L.layer->initDone())
       {
-        std::cerr << "[ERROR] init not done yet on " << L.layer->id() << " while init of "
-                  << data_[layer_cnt].layer->id() << std::endl;
+        std::cerr << "[ERROR] init not done yet on " << L.layer->id() << " while init of " << m_data[layer_cnt].layer->id() << std::endl;
         return false;
       }
-      data_[layer_cnt].inputs[inputs_cnt] = &(L.layer->output());
+
+      Tensor<T> *tmp = &(L.layer->output());
+#if SPARSE_SUPPORT
+      if (!m_sparsityComputed && sparsity_threshold >= 0 && sparsity_threshold <= 1.)
+      {
+        if (m_data[layer_cnt].layer->op() == layers::OperationType::MatMul && L.layer->op() == layers::OperationType::Const)
+        {
+          if (!L.layer->output().isDenseDataAvailable())
+          {
+            L.layer->output().redensifySparseData();
+          }
+          if (isFullMatrixSparse(L.layer->output(), sparsity_threshold, sparsity_size_threshold))
+          {
+            SADL_DBG(std::cout << "[INFO] Sparsify layer " << m_data[layer_cnt].layer->id() << " " << m_data[layer_cnt].layer->name() << std::endl);
+            int packedSparsitySize = computePackedSparsity(*tmp);
+            if (packedSparsitySize > 1)
+            {
+              SADL_DBG(std::cout << "[INFO] Sparsify with packing " << packedSparsitySize << " layer " << m_data[layer_cnt].layer->id() << " " << m_data[layer_cnt].layer->name() << std::endl);
+              sparsifyWithPacking(*tmp, packedSparsitySize);
+            }
+            else
+            {
+              sparsify(*tmp);
+            }
+          }
+        }
+      }
+      else if (m_sparsityComputed && tmp->isSparse())
+      {
+        SADL_DBG(std::cout << "[INFO] Sparse layer " << m_data[layer_cnt].layer->id() << " " << m_data[layer_cnt].layer->name() << " with block sparsity " << tmp->getPackedSparsitySize() << std::endl;);
+        tmp->checkSimdAlignment();
+      }
+#endif
+
+      m_data[layer_cnt].inputs[inputs_cnt] = tmp;
       op_type[inputs_cnt]                 = L.layer->op();
 
       // always put data layers first when const layers
-      if (inputs_cnt > 0 && op_type[inputs_cnt - 1] == layers::OperationType::Const
-          && op_type[inputs_cnt] != layers::OperationType::Const)
+      if ((inputs_cnt > 0 && op_type[inputs_cnt - 1] == layers::OperationType::Const && op_type[inputs_cnt] != layers::OperationType::Const) && m_data[layer_cnt].layer->op() != layers::OperationType::Where)
       {
         std::cerr << "[ERROR] data layers should be first" << std::endl;
         return false;
       }
     }
-    ok &= data_[layer_cnt].layer->init(data_[layer_cnt].inputs);
-    SADL_DBG(std::cout << "[INFO] init layer " << data_[layer_cnt].layer->id() << ' '
-                       << layers::opName((layers::OperationType::Type) (data_[layer_cnt].layer->op())) << ' '
-                       << data_[layer_cnt].layer->name()<< " in=[");
-    SADL_DBG(for(auto ii: data_[layer_cnt].layer->inputsId()) std::cout<<ii<<' ');
-    SADL_DBG(std::cout << "] out="<<data_[layer_cnt].layer->out_.dims()<<std::endl);
+    ok &= m_data[layer_cnt].layer->init(m_data[layer_cnt].inputs);
+    SADL_DBG(std::cout << "[INFO] init layer " << m_data[layer_cnt].layer->id() << ' '
+                       << layers::opName((layers::OperationType::Type) (m_data[layer_cnt].layer->op())) << ' ' << m_data[layer_cnt].layer->name() << " in=[");
+    SADL_DBG(for (auto ii : m_data[layer_cnt].layer->inputsId()) std::cout << ii << ' ');
+    SADL_DBG(std::cout << "] out=" << m_data[layer_cnt].layer->m_out.dims() << std::endl);
 
     if (!ok)
     {
-      std::cerr << "[ERROR] init layer " << data_[layer_cnt].layer->id() << " " << data_[layer_cnt].layer->name()
-                << std::endl;
+      std::cerr << "[ERROR] init layer " << m_data[layer_cnt].layer->id() << " " << m_data[layer_cnt].layer->name() << std::endl;
       break;
     }
   }
@@ -398,114 +567,196 @@ template<typename T> bool Model<T>::init(std::vector<Tensor<T>> &in)
 
   if (!ok)
     return false;
-  initDone_ = true;
+  m_initDone = true;
   return true;
 }
+#if SPARSE_SUPPORT
+template<typename T> bool Model<T>::compute_sparsity(std::vector<Tensor<T>> &in)
+{
+  SADL_DBG(std::cout << "[INFO] == start model sparsity computation ==" << std::endl);
+
+  if (m_data.empty())
+  {
+    std::cerr << "[ERROR] Empty model" << std::endl;
+    return false;
+  }
+  m_nb_inputs = (int) in.size();
+  if (m_nb_inputs != (int) m_ids_input.size())
+  {
+    std::cerr << "[ERROR] inconsistent input dimension" << std::endl;
+    return false;
+  }
+
+  bool ok               = true;
+  if (!m_initDone)
+  {
+    reshapeMatrix();
+  }
+  if (sparsity_threshold >= 0 && sparsity_threshold <= 1.)
+  {
+    // then solve inputs of other layers: make the link between id of inputs and tensor ptr
+    for (int layer_cnt = 0; layer_cnt < (int)m_data.size() && ok; ++layer_cnt)
+    {
+      if (m_data[layer_cnt].layer->op() == layers::OperationType::Placeholder)
+        continue;
+      int nb_inputs = (int)m_data[layer_cnt].layer->inputsId().size();
+      for (int inputs_cnt = 0; inputs_cnt < nb_inputs; ++inputs_cnt)
+      {
+        typename layers::Layer<T>::Id id_input = m_data[layer_cnt].layer->inputsId()[inputs_cnt];
+        auto& L = getLayer(id_input);
+
+        Tensor<T>* tmp = &(L.layer->output());
+        if (m_data[layer_cnt].layer->op() == layers::OperationType::MatMul && L.layer->op() == layers::OperationType::Const)
+        {
+          if (!L.layer->output().isDenseDataAvailable())
+          {
+            L.layer->output().redensifySparseData();
+          }
+          if (isFullMatrixSparse(L.layer->output(), sparsity_threshold, sparsity_size_threshold))
+          {
+            SADL_DBG(std::cout << "[INFO] Sparsify layer " << m_data[layer_cnt].layer->id() << " " << m_data[layer_cnt].layer->name() << std::endl);
+            int packedSparsitySize = computePackedSparsity(*tmp);
+            if (packedSparsitySize > 1)
+            {
+              SADL_DBG(std::cout << "[INFO] Sparsify with packing " << packedSparsitySize << " layer " << m_data[layer_cnt].layer->id() << " " << m_data[layer_cnt].layer->name() << std::endl);
+              sparsifyWithPacking(*tmp, packedSparsitySize);
+            }
+            else 
+            {
+              sparsify(*tmp);
+            }
+          }
+        }
+      }
+    }
+    m_sparsityComputed = true;
+  }
+  SADL_DBG(std::cout << "[INFO] == end model sparsity computation ==\n" << std::endl);
+  if (!ok)
+    return false;
+  return true;
+}
+#endif
 
 template<typename T> bool Model<T>::apply(std::vector<Tensor<T>> &in)
 {
 #if DEBUG_VALUES || DEBUG_MODEL
   std::cout << "[INFO] == start model inference ==" << std::endl;
 #endif
-  assert(!data_.empty());
-  assert((int) in.size() == nb_inputs_);
+  assert(!m_data.empty());
+  assert((int) in.size() == m_nb_inputs);
   // should be ok in order (take care of that on python side)
   bool ok               = true;
   int  placeholders_cnt = 0;
-  for (int layer_cnt = 0; layer_cnt < (int) data_.size() && ok; ++layer_cnt)
+  for (int layer_cnt = 0; layer_cnt < (int) m_data.size() && ok; ++layer_cnt)
   {
-    if (data_[layer_cnt].layer->op() == layers::OperationType::Placeholder)
+    if (m_data[layer_cnt].layer->op() == layers::OperationType::Placeholder && m_data[layer_cnt].layer->m_torun )
     {
       std::vector<Tensor<T> *> v = { &in[placeholders_cnt] };
       ++placeholders_cnt;
-      ok &= data_[layer_cnt].layer->apply(v);
-#if DEBUG_VALUES  || DEBUG_MODEL
-      std::cout << "[INFO] " << data_[layer_cnt].layer->id() << " Placeholder (" << data_[layer_cnt].layer->name() << "): ";
-       if (!std::is_same<T,float>::value) {
-           std::cout << "q=" << data_[layer_cnt].layer->out_.quantizer<< " ";
-       }
+      ok &= m_data[layer_cnt].layer->apply(v);
+#if DEBUG_VALUES || DEBUG_MODEL
+      std::cout << "[INFO] " << m_data[layer_cnt].layer->id() << " Placeholder (" << m_data[layer_cnt].layer->name() << "): ";
+      if (!std::is_same<T, float>::value)
+      {
+        std::cout << "q=" << m_data[layer_cnt].layer->m_out.quantizer << " ";
+      }
 #endif
 #if DEBUG_VALUES
-      if (std::is_same<T,float>::value) {
-          for (int k = 0; k < 8 && k < (int) data_[layer_cnt].layer->out_.size(); ++k)
-            std::cout << data_[layer_cnt].layer->out_[k]  << ' ';
-          std::cout << "]\t" ;
-      } else {
-      float Q = (1 << data_[layer_cnt].layer->out_.quantizer);
-      for (int k = 0; k < 8 && k < (int) data_[layer_cnt].layer->out_.size(); ++k)
-        std::cout << data_[layer_cnt].layer->out_[k] / Q << ' ';
-          std::cout << "]\t" ;
+      if (std::is_same<T, float>::value)
+      {
+        for (int k = 0; k < 8 && k < (int) m_data[layer_cnt].layer->m_out.size(); ++k)
+          std::cout << m_data[layer_cnt].layer->m_out[k] << ' ';
+        std::cout << "]\t";
+      }
+      else
+      {
+        float Q = (float) (1 << m_data[layer_cnt].layer->m_out.quantizer);
+        for (int k = 0; k < 8 && k < (int) m_data[layer_cnt].layer->m_out.size(); ++k)
+          std::cout << m_data[layer_cnt].layer->m_out[k] / Q << ' ';
+        std::cout << "]\t";
       }
 #endif
 #if DEBUG_MODEL
-      data_[layer_cnt].layer->computed_ = true;
+      m_data[layer_cnt].layer->m_computed = true;
       std::cout << (ok ? "OK" : "FAIL") << std::endl;
 #endif
 #if DEBUG_KEEP_OUTPUT
-      data_[layer_cnt].layer->outcopy_ = data_[layer_cnt].layer->out_;
+      m_data[layer_cnt].layer->m_outcopy = m_data[layer_cnt].layer->m_out;
 #endif
     }
   }
 
-  for (int layer_cnt = 0; layer_cnt < (int) data_.size() && ok; ++layer_cnt)
+  for (int layer_cnt = 0; layer_cnt < (int) m_data.size() && ok; ++layer_cnt)
   {
-    if (data_[layer_cnt].layer->op() == layers::OperationType::Placeholder)
+    if (m_data[layer_cnt].layer->op() == layers::OperationType::Placeholder || !m_data[layer_cnt].layer->m_torun)
       continue;
 #if DEBUG_MODEL
-    for (int kk = 0; kk < (int) data_[layer_cnt].inputs.size(); ++kk)
+    for (int kk = 0; kk < (int) m_data[layer_cnt].inputs.size(); ++kk)
     {
-      const int   id = data_[layer_cnt].layer->inputsId()[kk];
+      const int   id = m_data[layer_cnt].layer->inputsId()[kk];
       const auto &L  = getLayer(id);
       (void) L;
-      assert(L.layer->computed_);
+      assert(L.layer->m_computed);
     }
 #endif
 #if DEBUG_VALUES || DEBUG_MODEL
-    std::cout << "[INFO] " << data_[layer_cnt].layer->id() << " " <<  opName(data_[layer_cnt].layer->op()) << " ("
-              << data_[layer_cnt].layer->name() << "):\t";
+    std::cout << "[INFO] " << m_data[layer_cnt].layer->id() << " " << opName(m_data[layer_cnt].layer->op()) << " (" << m_data[layer_cnt].layer->name() << "):\t";
 #endif
 #if DEBUG_VALUES
-    if (data_[layer_cnt].inputs.size()) {
-        std::cout<<"inputs={";
-    }
-    for (int kk = 0; kk < (int) data_[layer_cnt].inputs.size(); ++kk)
+    if (m_data[layer_cnt].inputs.size())
     {
-      const int id = data_[layer_cnt].layer->inputs_id_[kk];
-      std::cout << id ;
-      if (!std::is_same<T,float>::value) {
-          std::cout<<"(q=" << data_[layer_cnt].inputs[kk]->quantizer << ")";
+      std::cout << "inputs={";
     }
-      if (kk!=(int)data_[layer_cnt].inputs.size()-1) std::cout<<", ";
+    for (int kk = 0; kk < (int) m_data[layer_cnt].inputs.size(); ++kk)
+    {
+      const int id = m_data[layer_cnt].layer->m_inputs_id[kk];
+      std::cout << id;
+      if (!std::is_same<T, float>::value)
+      {
+        std::cout << "(q=" << m_data[layer_cnt].inputs[kk]->quantizer << ")";
+      }
+      if (kk != (int) m_data[layer_cnt].inputs.size() - 1)
+        std::cout << ", ";
     }
-    if (data_[layer_cnt].inputs.size()) {
-        std::cout << "} ";
+    if (m_data[layer_cnt].inputs.size())
+    {
+      std::cout << "} ";
     }
 #endif
 
-    ok &= data_[layer_cnt].layer->apply(data_[layer_cnt].inputs);
+    ok &= m_data[layer_cnt].layer->apply(m_data[layer_cnt].inputs);
 #if DEBUG_VALUES
-     {
-        std::cout<<"outputs=[";
-        if (std::is_same<T,float>::value) {
-            for (int k = 0; k < 8 && k < (int) data_[layer_cnt].layer->out_.size(); ++k)
-                std::cout << data_[layer_cnt].layer->out_[k]  << ' ';
-            if (data_[layer_cnt].layer->out_.size()>8) std::cout<<" ...";
-            std::cout<<"]\t";
-        } else {
-    float Q = (1 << data_[layer_cnt].layer->out_.quantizer);
-    for (int k = 0; k < 8 && k < (int) data_[layer_cnt].layer->out_.size(); ++k)
-      std::cout << data_[layer_cnt].layer->out_[k] / Q << ' ';
-            if (data_[layer_cnt].layer->out_.size()>8) std::cout<<" ...";
-            std::cout << "] q=" << data_[layer_cnt].layer->out_.quantizer << "]\t";
-        }
+#if SPARSE_SUPPORT
+    if (!m_data[layer_cnt].layer->m_out.isSparse())
+#endif
+    {
+      std::cout << "outputs=[";
+      if (std::is_same<T, float>::value)
+      {
+        for (int k = 0; k < 8 && k < (int) m_data[layer_cnt].layer->m_out.size(); ++k)
+          std::cout << m_data[layer_cnt].layer->m_out[k] << ' ';
+        if (m_data[layer_cnt].layer->m_out.size() > 8)
+          std::cout << " ...";
+        std::cout << "]\t";
+      }
+      else
+      {
+        float Q = (float)(1 << m_data[layer_cnt].layer->m_out.quantizer);
+        for (int k = 0; k < 8 && k < (int) m_data[layer_cnt].layer->m_out.size(); ++k)
+          std::cout << m_data[layer_cnt].layer->m_out[k] / Q << ' ';
+        if (m_data[layer_cnt].layer->m_out.size() > 8)
+          std::cout << " ...";
+        std::cout << "] q=" << m_data[layer_cnt].layer->m_out.quantizer << "]\t";
+      }
     }
 #endif
 #if DEBUG_MODEL
-    data_[layer_cnt].layer->computed_ = true;
+    m_data[layer_cnt].layer->m_computed = true;
     std::cout << (ok ? "OK" : "FAIL") << std::endl;
 #endif
 #if DEBUG_KEEP_OUTPUT
-    data_[layer_cnt].layer->outcopy_ = data_[layer_cnt].layer->out_;
+    m_data[layer_cnt].layer->m_outcopy = m_data[layer_cnt].layer->m_out;
 #endif
   }
 #if DEBUG_VALUES || DEBUG_MODEL
@@ -523,28 +774,29 @@ template<typename T> bool Model<T>::apply(std::vector<Tensor<T>> &in)
 template<typename T> typename Model<T>::Stat Model<T>::printOverflow(bool printinfo) const
 {
   Stat stat;
-  for (int layer_cnt = 0; layer_cnt < (int) data_.size(); ++layer_cnt)
+  for (int layer_cnt = 0; layer_cnt < (int) m_data.size(); ++layer_cnt)
   {
-    stat.overflow += data_[layer_cnt].layer->cpt_overflow;
-    stat.op += data_[layer_cnt].layer->cpt_op;
-    stat.mac += data_[layer_cnt].layer->cpt_mac;
-    stat.mac_nz += data_[layer_cnt].layer->cpt_mac_nz;
-    if (data_[layer_cnt].layer->cpt_overflow > 0)
+    stat.overflow += m_data[layer_cnt].layer->cpt_overflow;
+    stat.op += m_data[layer_cnt].layer->cpt_op;
+    stat.mac += m_data[layer_cnt].layer->cpt_mac;
+    stat.mac_nz += m_data[layer_cnt].layer->cpt_mac_nz;
+    if (m_data[layer_cnt].layer->cpt_overflow > 0)
     {
-      std::cout << "[WARN] layer " << data_[layer_cnt].layer->id() << ' ' << data_[layer_cnt].layer->name() << " ["
-                << opName(data_[layer_cnt].layer->op()) << "]: overflow: " << data_[layer_cnt].layer->cpt_overflow
-                << '/' << data_[layer_cnt].layer->cpt_op << " ("
-                << data_[layer_cnt].layer->cpt_overflow * 100. / data_[layer_cnt].layer->cpt_op << "%)" << std::endl;
+      std::cout << "[WARN] layer " << m_data[layer_cnt].layer->id() << ' ' << m_data[layer_cnt].layer->name() << " [" << opName(m_data[layer_cnt].layer->op())
+                << "]: overflow: " << m_data[layer_cnt].layer->cpt_overflow << '/' << m_data[layer_cnt].layer->cpt_op << " ("
+                << m_data[layer_cnt].layer->cpt_overflow * 100. / m_data[layer_cnt].layer->cpt_op << "%)" << std::endl;
     }
-    else if (printinfo && data_[layer_cnt].layer->cpt_op > 0)
-    {
-      std::cout << "[INFO] layer " << data_[layer_cnt].layer->id() << ' ' << data_[layer_cnt].layer->name() << " ["
-                << opName(data_[layer_cnt].layer->op()) << "]: " << data_[layer_cnt].layer->cpt_op << " op"
-                << std::endl;
+    else {
+      if (printinfo && (m_data[layer_cnt].layer->cpt_op > 0 || m_data[layer_cnt].layer->cpt_mac > 0 ) )
+      {
+        std::cout << "[INFO] layer " << m_data[layer_cnt].layer->id() << ' ' << m_data[layer_cnt].layer->name() << " [" << opName(m_data[layer_cnt].layer->op()) << "]: "
+                  << m_data[layer_cnt].layer->cpt_mac << " mac, "
+                  << m_data[layer_cnt].layer->cpt_op << " op" << std::endl;
+      }
     }
   }
 #if DEBUG_COUNTERS && __AVX2__
-  std::cout<<"[WARN] counters should not be used in SIMD mode, please use scalar mode for reliable results"<<std::endl;
+  std::cout << "[WARN] counters should not be used in SIMD mode, please use scalar mode for reliable results" << std::endl;
   stat.op     = 0;
   stat.mac    = 0;
   stat.mac_nz = 0;
@@ -554,23 +806,22 @@ template<typename T> typename Model<T>::Stat Model<T>::printOverflow(bool printi
 
 template<typename T> void Model<T>::resetCounters()
 {
-  for (int layer_cnt = 0; layer_cnt < (int) data_.size(); ++layer_cnt)
+  for (int layer_cnt = 0; layer_cnt < (int) m_data.size(); ++layer_cnt)
   {
-    if (data_[layer_cnt].layer->op() == layers::OperationType::Placeholder)
+    if (m_data[layer_cnt].layer->op() == layers::OperationType::Placeholder)
       continue;
-    data_[layer_cnt].layer->cpt_overflow = 0;
-    data_[layer_cnt].layer->cpt_op       = 0;
-    data_[layer_cnt].layer->cpt_mac      = 0;
-    data_[layer_cnt].layer->cpt_mac_nz   = 0;
+    m_data[layer_cnt].layer->cpt_overflow = 0;
+    m_data[layer_cnt].layer->cpt_op       = 0;
+    m_data[layer_cnt].layer->cpt_mac      = 0;
+    m_data[layer_cnt].layer->cpt_mac_nz   = 0;
   }
 }
 #endif
 
-template<typename T>
-std::vector<typename layers::Layer<T>::Id> Model<T>::getLayerIdsWithInput(typename layers::Layer<T>::Id id) const
+template<typename T> std::vector<typename layers::Layer<T>::Id> Model<T>::getLayerIdsWithInput(typename layers::Layer<T>::Id id) const
 {
   std::vector<typename layers::Layer<T>::Id> v;
-  for (auto &L: data_)
+  for (auto &L: m_data)
   {
     const auto &ids = L.layer->inputsId();
     if (std::find(ids.begin(), ids.end(), id) != ids.end())
@@ -581,8 +832,8 @@ std::vector<typename layers::Layer<T>::Id> Model<T>::getLayerIdsWithInput(typena
 
 template<typename T> typename Model<T>::LayerData &Model<T>::getLayer(const typename layers::Layer<T>::Id &id)
 {
-  auto it = std::find_if(data_.begin(), data_.end(), [&, id](const LayerData &d) { return d.layer->id() == id; });
-  if (it == data_.end())
+  auto it = std::find_if(m_data.begin(), m_data.end(), [&, id](const LayerData &d) { return d.layer->id() == id; });
+  if (it == m_data.end())
   {
     std::cerr << "[ERROR] cannot find input " << id << std::endl;
     assert(false);
@@ -591,11 +842,10 @@ template<typename T> typename Model<T>::LayerData &Model<T>::getLayer(const type
   return *it;
 }
 
-template<typename T>
-const typename Model<T>::LayerData &Model<T>::getLayer(const typename layers::Layer<T>::Id &id) const
+template<typename T> const typename Model<T>::LayerData &Model<T>::getLayer(const typename layers::Layer<T>::Id &id) const
 {
-  auto it = std::find_if(data_.begin(), data_.end(), [&, id](const LayerData &d) { return d.layer->id() == id; });
-  if (it == data_.end())
+  auto it = std::find_if(m_data.begin(), m_data.end(), [&, id](const LayerData &d) { return d.layer->id() == id; });
+  if (it == m_data.end())
   {
     std::cerr << "[ERROR] cannot find input " << id << std::endl;
     assert(false);
@@ -607,9 +857,47 @@ const typename Model<T>::LayerData &Model<T>::getLayer(const typename layers::La
 template<typename T> std::vector<typename layers::Layer<T>::Id> Model<T>::getLayersId() const
 {
   std::vector<typename layers::Layer<T>::Id> ids;
-  for (const auto &L: data_)
+  for (const auto &L: m_data)
     ids.push_back(L.layer->id());
   return ids;
+}
+
+template<typename T>
+void Model<T>::activateLayer(typename layers::Layer<T>::Id id) {
+    auto it = std::find_if(m_data.begin(), m_data.end(), [&, id](const LayerData &d) { return d.layer->id() == id; });
+    assert(it != m_data.end());
+    if (it->layer->m_torun) return; 
+    it->layer->m_torun=true;
+    for (auto idin: it->layer->m_inputs_id)
+    {
+        activateLayer(idin);
+    }
+}
+
+template<typename T>
+void Model<T>::activateOutput(const std::vector<char> &output_activated) {
+    assert(!m_ids_output.empty());
+    if (output_activated.size()!=m_ids_output.size()) {
+        std::cerr << "[ERROR] output_activated not compatible with current outputs" << std::endl;
+        assert(false);
+        exit(-1);
+    }
+    for (auto &L: m_data) {
+        L.layer->m_torun=false;
+    }
+    for(int idx=0;idx<(int)output_activated.size();++idx) {
+        if (output_activated[idx]) {
+         activateLayer(m_ids_output[idx])   ;
+        }
+    }
+#if DEBUG_PRINT
+    // debug
+    int n=0;
+    for(const auto &L: m_data) {
+        if (L.layer->m_torun) ++n;
+    }
+    std::cout<<"[INFO] nb activated layers: "<<n<<"/"<<m_data.size()<<std::endl;
+#endif
 }
 
 // insert copy layer before some layers inputs to deal with mutability of inputs
@@ -617,24 +905,25 @@ template<typename T> void Model<T>::insertCopyLayers()
 {
   typename layers::Layer<T>::Id cnt_id = -1;   // copy layers have negative id
   // create addtionnal copy layer if needed
-  for (int k = 0; k < (int) data_.size(); ++k)
+  for (int k = 0; k < (int) m_data.size(); ++k)
   {
-    auto &                                     current_layer               = *data_[k].layer;
+    auto &                                     current_layer               = *m_data[k].layer;
     auto                                       layer_with_current_as_input = getLayerIdsWithInput(current_layer.id());
     std::vector<typename layers::Layer<T>::Id> layer_with_current_as_mutable_input;
     // remove layers which does not modify their input
     for (auto id: layer_with_current_as_input)
     {
       const auto &L = getLayer(id);
-      if (L.layer->mutateInput())
+      if (L.layer->mutateInput()) { 
         layer_with_current_as_mutable_input.push_back(id);
+      }
     }
-    if (layer_with_current_as_mutable_input.size() > 1)
+    if (layer_with_current_as_input.size()>1 && !layer_with_current_as_mutable_input.empty())
     {                                                           // need copy layer
-      assert(layer_with_current_as_mutable_input.size() < 3);   // for now. can be removed ?
       // for current layer L, insert copy layers C just after: x x x L C C xxxx
       std::vector<typename layers::Layer<T>::Id> id_copy_layers;
-      for (int n = 0; n < (int) layer_with_current_as_mutable_input.size() - 1; ++n)
+      const int offset=layer_with_current_as_input.size()==layer_with_current_as_mutable_input.size();
+      for (int n = 0; n < (int) layer_with_current_as_mutable_input.size() - offset; ++n)
       {
         LayerData copy_layer;
         id_copy_layers.push_back(cnt_id);
@@ -643,16 +932,15 @@ template<typename T> void Model<T>::insertCopyLayers()
 
         SADL_DBG(std::cout << "[INFO] insert copy id=" << cnt_id << " of id=" << current_layer.id() << std::endl);
         --cnt_id;
-        data_.insert(data_.begin() + k + 1, std::move(copy_layer));
+        m_data.insert(m_data.begin() + k + 1, std::move(copy_layer));
       }
       // now change inputs of the layers to a copy of the output of the current layer (except the first one which keep
       // the output of the current layer)
-      for (int n = 1; n < (int) layer_with_current_as_mutable_input.size(); ++n)
+      for (int n = offset; n < (int) layer_with_current_as_mutable_input.size(); ++n)
       {
         auto &L = getLayer(layer_with_current_as_mutable_input[n]);
-        SADL_DBG(std::cout << "[INFO] replace id=" << current_layer.id() << " by id=" << id_copy_layers[n - 1]
-                           << " in layer " << L.layer->id() << std::endl);
-        L.layer->replaceInputId(current_layer.id(), id_copy_layers[n - 1]);
+        SADL_DBG(std::cout << "[INFO] replace id=" << current_layer.id() << " by id=" << id_copy_layers[n - offset] << " in layer " << L.layer->id() << std::endl);
+        L.layer->replaceInputId(current_layer.id(), id_copy_layers[n - offset]);
       }
     }
   }
@@ -661,7 +949,7 @@ template<typename T> void Model<T>::insertCopyLayers()
 
 template<typename T> void Model<T>::reshapeMatrix()
 {
-  for (auto &v: data_)
+  for (auto &v: m_data)
   {
     if (v.layer->op() == layers::OperationType::MatMul)
     {
@@ -673,19 +961,26 @@ template<typename T> void Model<T>::reshapeMatrix()
       }
       auto &L = getLayer(v.layer->inputsId()[1]);
       auto &R = L.layer->output();
-      // invert k and l dimensions
-      Dimensions d = R.dims();
-      if (d.size() == 2)
-      {   // only transpose dim 2 for now
-        // do not swap dim, just data
-        SADL_DBG(std::cout << "[INFO] transpose data " << L.layer->id() << ' ' << L.layer->name() << " " << R.dims()
-                           << std::endl);
-        Tensor<T> T2(d);
-        T2.quantizer = R.quantizer;
-        for (int i = 0; i < d[0]; ++i)
-          for (int j = 0; j < d[1]; ++j)
-            T2[j * d[0] + i] = R(i, j);
-        swap(R, T2);
+      if (R.getTransposed())
+      {
+        SADL_DBG(std::cout << "[INFO] data already transposed " << L.layer->id() << ' ' << L.layer->name() << " " << R.dims() << std::endl);
+      }
+      else
+      {
+        // invert k and l dimensions
+        Dimensions d = R.dims();
+        if (d.size() == 2)
+        {   // only transpose dim 2 for now
+          // do not swap dim, just data
+          SADL_DBG(std::cout << "[INFO] transpose data " << L.layer->id() << ' ' << L.layer->name() << " " << R.dims() << std::endl);
+          Tensor<T> T2(d);
+          T2.quantizer = R.quantizer;
+          for (int i = 0; i < d[0]; ++i)
+            for (int j = 0; j < d[1]; ++j)
+              T2[j * d[0] + i] = R(i, j);
+          swap(R, T2);
+          R.setTransposed(true);
+        }
       }
     }
   }
@@ -693,15 +988,25 @@ template<typename T> void Model<T>::reshapeMatrix()
 
 template<typename T> void Model<T>::reshapeConv2DFilters()
 {
-  for (auto &v: data_)
+  std::vector<int> diff_conv_ids;
+  for (auto &v: m_data)
   {
-    if (v.layer->op() == layers::OperationType::Conv2D)
+    if (v.layer->op() == layers::OperationType::Conv2D)   //  || v.layer->op() == layers::OperationType::Conv2DTranspose )
     {
       if (v.layer->inputsId().size() != 2)
       {
         std::cerr << "[ERROR] cannot find input 2 for reshapeConv2DFilters" << std::endl;
         assert(false);
         exit(-1);
+      }
+      // avoid repeated reshape operations
+      if (std::find(diff_conv_ids.begin(), diff_conv_ids.end(), v.layer->inputsId()[1]) == diff_conv_ids.end())
+      {
+        diff_conv_ids.push_back(v.layer->inputsId()[1]);
+      }
+      else
+      {
+        continue;
       }
       auto &L = getLayer(v.layer->inputsId()[1]);
       auto &W = L.layer->output();
@@ -716,8 +1021,7 @@ template<typename T> void Model<T>::reshapeConv2DFilters()
       auto tmp = d[2];
       d[2]     = d[3];
       d[3]     = tmp;
-      SADL_DBG(std::cout << "[INFO] reshape " << L.layer->id() << ' ' << L.layer->name() << " " << W.dims() << " => "
-                         << d << std::endl);
+      SADL_DBG(std::cout << "[INFO] reshape " << L.layer->id() << ' ' << L.layer->name() << " " << W.dims() << " => " << d << std::endl);
       Tensor<T> T2(d);
       T2.quantizer = W.quantizer;
       for (int i = 0; i < d[0]; ++i)
@@ -732,10 +1036,10 @@ template<typename T> void Model<T>::reshapeConv2DFilters()
 
 template<typename T> std::vector<Tensor<T>> Model<T>::getInputsTemplate() const
 {
-  assert(!data_.empty());
+  assert(!m_data.empty());
   std::vector<Tensor<T>> v;
 
-  for (auto &id_input: ids_input)
+  for (auto &id_input: m_ids_input)
   {
     auto &L_tmp = getLayer(id_input);
     if (L_tmp.layer->op() == layers::OperationType::Placeholder)

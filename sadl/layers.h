@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2023, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -56,16 +56,29 @@
 #include "layer_bitshift.h"
 #include "layer_depth2space.h"
 #include "layer_abs.h"
+#include "layer_slice.h"
+#include "layer_prelu.h"
+#include "layer_scatternd.h"
+#include "layer_gridsample.h"
+#include "layer_resize.h"
+#include "layer_compare.h"
+#include "layer_where.h"
+#include "layer_minimum.h"
+#include "layer_averagepool.h"
+#include "layer_reduce_mean.h"
+#include "layer_tile.h"
+#include "layer_pad.h"
 
 namespace sadl
 {
 namespace layers
 {
-
 inline std::string opName(const OperationType::Type op)
 {
 #define DIRTYCASEPRINT(X)                                                                                                                                      \
-  case OperationType::X: oss << #X; break
+  case OperationType::X:                                                                                                                                       \
+    oss << #X;                                                                                                                                                 \
+    break
   std::ostringstream oss;
   switch (op)
   {
@@ -89,16 +102,29 @@ inline std::string opName(const OperationType::Type op)
     DIRTYCASEPRINT(Flatten);
     DIRTYCASEPRINT(Shape);
     DIRTYCASEPRINT(Expand);
+    DIRTYCASEPRINT(Slice);
+    DIRTYCASEPRINT(PReLU);
+    DIRTYCASEPRINT(ScatterND);
+    DIRTYCASEPRINT(GridSample);
+    DIRTYCASEPRINT(Resize);
+    DIRTYCASEPRINT(Compare);
+    DIRTYCASEPRINT(Minimum);
+    DIRTYCASEPRINT(Where);
+    DIRTYCASEPRINT(AveragePool);
+    DIRTYCASEPRINT(ReduceMean);
+    DIRTYCASEPRINT(Tile);
+    DIRTYCASEPRINT(Pad);
     DIRTYCASEPRINT(Clip);
     DIRTYCASEPRINT(BitShift);
     DIRTYCASEPRINT(Depth2Space);
-    DIRTYCASEPRINT(Abs);
-  default: oss << "??"; break;
+    DIRTYCASEPRINT(Abs);    
+  default:
+    oss << "??";
+    break;
   }
   return oss.str();
 #undef DIRTYCASEPRINT
 }
-
 
 }   // namespace layers
 

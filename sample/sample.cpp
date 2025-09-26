@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2023, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -41,10 +41,8 @@ using namespace std;
 
 namespace
 {
-
-template<typename T> void infer(const string &filename)
+template<typename T> void infer(const string &filename, int override)
 {
-
   sadl::Model<T> model;
   ifstream       file(filename, ios::binary);
   cout << "[INFO] Model loading" << endl;
@@ -54,16 +52,23 @@ template<typename T> void infer(const string &filename)
     exit(-1);
   }
 
-
-  //  sadl::Tensor<T>::skip_border = true;
   vector<sadl::Tensor<T>> inputs = model.getInputsTemplate();
   cout << "[INFO] Model initilization" << endl;
-
+  if (override>1) {
+       for (auto &t: inputs) {
+           auto d=t.dims();
+           d[1]=override;
+           d[2]=override;
+           t.resize(d);
+       }
+  }
   if (!model.init(inputs))
   {
     cerr << "[ERROR] issue during initialization" << endl;
     exit(-1);
   }
+  // example for output deactivation:
+  // model.activateOutput({true,false});
 
   // fill input with values from -1 to 1
   double step = (1. + 1.) / (inputs[0].size() - 1);
@@ -71,7 +76,7 @@ template<typename T> void infer(const string &filename)
   for (auto &t: inputs)
     for (auto &x: t)
     {
-      x = x0;
+      x = static_cast<T>(x0);
       x0 += step;
     }
   chrono::steady_clock::time_point t1 = chrono::steady_clock::now();
@@ -84,30 +89,40 @@ template<typename T> void infer(const string &filename)
   chrono::duration<double>         dt = chrono::duration_cast<chrono::duration<double>>(t2 - t1);
   cout << "[INFO] " << dt.count() * 1000. << " ms" << endl;
 
-  const int N = model.getIdsOutput().size();
-  for (int i = 0; i < N; ++i)
-    cout << "[INFO] output " << i << '\n' << model.result(i) << endl;
+ // const int N = (int) model.getIdsOutput().size();
+//  for (int i = 0; i < N; ++i)
+//    cout << "[INFO] output " << i << '\n' << model.result(i) << endl;
 }
 
 }   // namespace
 
 int main(int argc, char **argv)
 {
-  if (argc != 2)
+  if (argc != 2 && argc !=3 )
   {
-    cout << "[ERROR] sample filename_model" << endl;
+    cout << "[ERROR] sample filename_model [override_size]" << endl;
     return 1;
   }
 
   const string filename_model = argv[1];
+  int override=-1;
+  if (argc==3) override=atoi(argv[2]);
 
   sadl::layers::TensorInternalType::Type type_model = getModelType(filename_model);
   switch (type_model)
   {
-  case sadl::layers::TensorInternalType::Float: infer<float>(filename_model); break;
-  case sadl::layers::TensorInternalType::Int32: infer<int32_t>(filename_model); break;
-  case sadl::layers::TensorInternalType::Int16: infer<int16_t>(filename_model); break;
-  default: cerr << "[ERROR] unsupported type" << endl; exit(-1);
+  case sadl::layers::TensorInternalType::Float:
+    infer<float>(filename_model,override);
+    break;
+  case sadl::layers::TensorInternalType::Int32:
+    infer<int32_t>(filename_model,override);
+    break;
+  case sadl::layers::TensorInternalType::Int16:
+    infer<int16_t>(filename_model,override);
+    break;
+  default:
+    cerr << "[ERROR] unsupported type" << endl;
+    exit(-1);
   }
 
   return 0;

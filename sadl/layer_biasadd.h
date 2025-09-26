@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2023, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -41,8 +41,8 @@ template<typename T> class BiasAdd : public Add<T>
 {
 public:
   using Add<T>::Add;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
   virtual bool init(const std::vector<Tensor<T> *> &in) override;
@@ -58,23 +58,26 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
   }
 
   const int shift = in[0]->quantizer - in[1]->quantizer;
-  swap(*in[0], out_);
+  swap(*in[0], m_out);
   // adapt output width to second input (which are the bias) in order to be able to rescale as desired the input
-  out_.quantizer = in[1]->quantizer;
+  m_out.quantizer = in[1]->quantizer;
 
   if (shift < 0)
   {
     if (in[0]->dims() == in[1]->dims())
     {
-      for (auto it0 = out_.begin(), it1 = in[1]->begin(); it0 != out_.end(); ++it0, ++it1)
+#if DEBUG_MODEL_ANALYZE
+      std::cout << "\n[ANALYZE] add (in):\t" << m_out.size() << std::endl;
+#endif
+      for (auto it0 = m_out.begin(), it1 = in[1]->begin(); it0 != m_out.end(); ++it0, ++it1)
       {
         typename ComputationType<T>::type z = *it0;
         ComputationType<T>::shift_left(z, -shift);
-//        ComputationType<T>::quantize(z, shift);
+        //        ComputationType<T>::quantize(z, shift);
         z += *it1;
         COUNTERS(z);
         SATURATE(z);
-        *it0 = z;
+        *it0 = static_cast<T> (z);
       }
     }
     else
@@ -83,14 +86,17 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
       {   // ie in[0]->dims().size() == 1? happen if in[1] is a Const
         const Tensor<T> &B     = *in[1];
         const T          value = B[0];
-        for (auto &x: out_)
+#if DEBUG_MODEL_ANALYZE
+        std::cout << "\n[ANALYZE] add (in):\t" << m_out.size() << std::endl;
+#endif
+        for (auto &x: m_out)
         {
           typename ComputationType<T>::type z = x;
           ComputationType<T>::shift_left(z, -shift);
           z += value;
           COUNTERS(z);
           SATURATE(z);
-          x = z;
+          x = static_cast<T>(z);
         }
       }
       else if (in[0]->dims().size() == 2)
@@ -99,15 +105,47 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
         assert(B.dims().size() == 1 || (B.dims().size() == 2 && B.dims()[0] == 1));
         const int N = in[0]->dims()[0];
         const int H = in[0]->dims()[1];
+#if DEBUG_MODEL_ANALYZE
+        std::cout << "\n[ANALYZE] add (in):\t" << H << std::endl;
+#endif
+
+#if __AVX2__
+      if constexpr(std::is_same_v<T, int16_t>)
+      {
+        if (H % 16 == 0) 
+        {
+#if SATURATE_RESULT          
+          const __m256i     max   = _mm256_set1_epi16(32767);
+          const __m256i     min   = _mm256_set1_epi16(-32768);
+#endif
+          for (int n = 0; n < N; ++n) {
+            T *a_ptr = &m_out[n];
+            const T *b_ptr = B.data();
+            for (int i = 0; i < H; i += 16, a_ptr+=16, b_ptr+=16)
+            {
+              __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a_ptr));
+              __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_ptr));
+              __m256i result = _mm256_adds_epi16(a, b);
+              result = _mm256_slli_epi16(result, shift);
+#if SATURATE_RESULT
+              result = _mm256_min_epi16(_mm256_max_epi16(result, min), max);
+#endif
+              _mm256_store_si256((__m256i *) a_ptr, result);
+            }
+          }
+          return true;
+        }
+      }
+#endif
         for (int n = 0; n < N; ++n)
           for (int i = 0; i < H; ++i)
           {
-            typename ComputationType<T>::type z = out_(n, i);
+            typename ComputationType<T>::type z = m_out(n, i);
             ComputationType<T>::shift_left(z, -shift);
             z += B[i];
             COUNTERS(z);
             SATURATE(z);
-            out_(n, i) = z;
+            m_out(n, i) = static_cast<T>(z);
           }
       }
       else if (in[0]->dims().size() == 3)
@@ -116,17 +154,20 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
         const int        N = in[0]->dims()[0];
         const int        H = in[0]->dims()[1];
         const int        W = in[0]->dims()[2];
+#if DEBUG_MODEL_ANALYZE
+        std::cout << "\n[ANALYZE] add (in):\t" << W << std::endl;
+#endif
         assert(B.dims().size() == 1 || (B.dims().size() == 2 && B.dims()[0] == 1));
         for (int n = 0; n < N; ++n)
           for (int i = 0; i < H; ++i)
             for (int j = 0; j < W; ++j)
             {
-              typename ComputationType<T>::type z = out_(n, i, j);
+              typename ComputationType<T>::type z = m_out(n, i, j);
               ComputationType<T>::shift_left(z, -shift);
               z += B[j];
               COUNTERS(z);
               SATURATE(z);
-              out_(n, i, j) = z;
+              m_out(n, i, j) = static_cast<T>(z);
             }
       }
       else if (in[0]->dims().size() == 4)
@@ -136,18 +177,21 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
         const int        H = in[0]->dims()[1];
         const int        W = in[0]->dims()[2];
         const int        K = in[0]->dims()[3];
+#if DEBUG_MODEL_ANALYZE
+        std::cout << "\n[ANALYZE] add (in):\t" << K << std::endl;
+#endif
         assert(B.dims().size() == 1 || (B.dims().size() == 2 && B.dims()[0] == 1));
         for (int n = 0; n < N; ++n)
           for (int i = 0; i < H; ++i)
             for (int j = 0; j < W; ++j)
               for (int k = 0; k < K; ++k)
               {
-                typename ComputationType<T>::type z = out_(n, i, j, k);
+                typename ComputationType<T>::type z = m_out(n, i, j, k);
                 ComputationType<T>::shift_left(z, -shift);
                 z += B[k];
                 COUNTERS(z);
                 SATURATE(z);
-                out_(n, i, j, k) = z;
+                m_out(n, i, j, k) = static_cast<T>(z);
               }
       }
     }
@@ -156,14 +200,17 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
   {
     if (in[0]->dims() == in[1]->dims())
     {
-      for (auto it0 = out_.begin(), it1 = in[1]->begin(); it0 != out_.end(); ++it0, ++it1)
+#if DEBUG_MODEL_ANALYZE
+      std::cout << "\n[ANALYZE] add (in):\t" << m_out.size() << std::endl;
+#endif
+      for (auto it0 = m_out.begin(), it1 = in[1]->begin(); it0 != m_out.end(); ++it0, ++it1)
       {
         typename ComputationType<T>::type z = *it0;
         ComputationType<T>::quantize(z, shift);
         z += *it1;
         COUNTERS(z);
         SATURATE(z);
-        *it0 = z;
+        *it0 = static_cast<T>(z);
       }
     }
     else
@@ -172,14 +219,17 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
       {   // for constant
         const Tensor<T> &B     = *in[1];
         const T          value = B[0];
-        for (auto &x: out_)
+#if DEBUG_MODEL_ANALYZE
+        std::cout << "\n[ANALYZE] add (in):\t" << m_out.size() << std::endl;
+#endif
+        for (auto &x: m_out)
         {
           typename ComputationType<T>::type z = x;
           ComputationType<T>::quantize(z, shift);
           z += value;
           COUNTERS(z);
           SATURATE(z);
-          x = z;
+          x = static_cast<T>(z);
         }
       }
       else if (in[0]->dims().size() == 2)
@@ -188,15 +238,46 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
         assert(B.dims().size() == 1 || (B.dims().size() == 2 && B.dims()[0] == 1));
         const int N = in[0]->dims()[0];
         const int H = in[0]->dims()[1];
+#if DEBUG_MODEL_ANALYZE
+        std::cout << "\n[ANALYZE] add (in):\t" << H << std::endl;
+#endif
+#if __AVX2__
+        if constexpr(std::is_same_v<T, int16_t>)
+        {
+          if (H % 16 == 0) 
+          {
+#if SATURATE_RESULT            
+            const __m256i     max   = _mm256_set1_epi16(32767);
+            const __m256i     min   = _mm256_set1_epi16(-32768);
+#endif
+            for (int n = 0; n < N; ++n) {
+              T *a_ptr = &m_out[n];
+              const T *b_ptr = B.data();
+              for (int i = 0; i < H; i += 16, a_ptr+=16, b_ptr+=16)
+              {
+                __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a_ptr));
+                __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_ptr));
+                __m256i result = _mm256_adds_epi16(a, b);
+                result = _mm256_srai_epi16(result, shift);
+#if SATURATE_RESULT
+                result = _mm256_min_epi16(_mm256_max_epi16(result, min), max);
+#endif
+                _mm256_store_si256((__m256i *) a_ptr, result);
+              }
+            }
+            return true;
+          }
+        }
+#endif
         for (int n = 0; n < N; ++n)
           for (int i = 0; i < H; ++i)
           {
-            typename ComputationType<T>::type z = out_(n, i);
+            typename ComputationType<T>::type z = m_out(n, i);
             ComputationType<T>::quantize(z, shift);
             z += B[i];
             COUNTERS(z);
             SATURATE(z);
-            out_(n, i) = z;
+            m_out(n, i) = static_cast<T>(z);
           }
       }
       else if (in[0]->dims().size() == 3)
@@ -206,17 +287,19 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
         const int N = in[0]->dims()[0];
         const int H = in[0]->dims()[1];
         const int W = in[0]->dims()[2];
-
+#if DEBUG_MODEL_ANALYZE
+        std::cout << "\n[ANALYZE] add (in):\t" << W << std::endl;
+#endif
         for (int n = 0; n < N; ++n)
           for (int i = 0; i < H; ++i)
             for (int j = 0; j < W; ++j)
             {
-              typename ComputationType<T>::type z = out_(n, i, j);
+              typename ComputationType<T>::type z = m_out(n, i, j);
               ComputationType<T>::quantize(z, shift);
               z += B[j];
               COUNTERS(z);
               SATURATE(z);
-              out_(n, i, j) = z;
+              m_out(n, i, j) = static_cast<T>(z);
             }
       }
       else if (in[0]->dims().size() == 4)
@@ -227,18 +310,20 @@ template<typename T> bool BiasAdd<T>::apply(std::vector<Tensor<T> *> &in)
         const int H = in[0]->dims()[1];
         const int W = in[0]->dims()[2];
         const int K = in[0]->dims()[3];
-
+#if DEBUG_MODEL_ANALYZE
+      std::cout << "\n[ANALYZE] add (in):\t" << K << std::endl;
+#endif
         for (int n = 0; n < N; ++n)
           for (int i = 0; i < H; ++i)
             for (int j = 0; j < W; ++j)
               for (int k = 0; k < K; ++k)
               {
-                typename ComputationType<T>::type z = out_(n, i, j, k);
+                typename ComputationType<T>::type z = m_out(n, i, j, k);
                 ComputationType<T>::quantize(z, shift);
                 z += B[k];
                 COUNTERS(z);
                 SATURATE(z);
-                out_(n, i, j, k) = z;
+                m_out(n, i, j, k) = static_cast<T>(z);
               }
       }
     }
@@ -256,8 +341,8 @@ template<typename T> bool BiasAdd<T>::init(const std::vector<Tensor<T> *> &in)
   if (in[0]->dims()[in[0]->dims().size() - 1] != in[1]->dims()[0])
     return false;
 
-  out_.resize(in[0]->dims());
-  initDone_ = true;
+  m_out.resize(in[0]->dims());
+  m_initDone = true;
   return true;
 }
 

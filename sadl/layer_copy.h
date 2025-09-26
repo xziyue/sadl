@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2023, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -41,8 +41,8 @@ template<typename T> class Copy : public Layer<T>
 {
 public:
   using Layer<T>::Layer;
-  using Layer<T>::out_;   // to avoid this->
-  using Layer<T>::initDone_;
+  using Layer<T>::m_out;   // to avoid this->
+  using Layer<T>::m_initDone;
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
   virtual bool init(const std::vector<Tensor<T> *> &in) override;
@@ -56,10 +56,9 @@ protected:
 template<typename T> bool Copy<T>::apply(std::vector<Tensor<T> *> &in)
 {
   assert(in.size() == 1);
-  assert(in[0]->dims() == out_.dims());
-  std::copy(in[0]->begin(), in[0]->end(), out_.begin());
-  out_.quantizer   = in[0]->quantizer;     // adapt output width to bias
-  out_.border_skip = in[0]->border_skip;   // adapt output width to bias
+  assert(in[0]->dims() == m_out.dims());
+  std::copy(in[0]->begin(), in[0]->end(), m_out.begin());
+  m_out.quantizer   = in[0]->quantizer;     // adapt output width to bias
 
   return true;
 }
@@ -68,21 +67,18 @@ template<typename T> bool Copy<T>::init(const std::vector<Tensor<T> *> &in)
 {
   if (in.size() != 1)
     return false;
-  out_.resize(in[0]->dims());
-  initDone_ = true;
+  m_out.resize(in[0]->dims());
+  m_initDone = true;
   return true;
 }
 
 template<typename T> void Copy<T>::setInputLayer(typename Layer<T>::Id iid)
 {
-  this->inputs_id_.push_back(iid);
-  this->name_ = "copy";
+  this->m_inputs_id.push_back(iid);
+  this->m_name = "copy";
 }
 
-template<typename T> bool Copy<T>::loadInternal(std::istream &, Version)
-{
-  return false;
-}
+template<typename T> bool Copy<T>::loadInternal(std::istream &, Version) { return false; }
 
 }   // namespace layers
 }   // namespace sadl
