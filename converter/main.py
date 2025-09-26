@@ -1882,6 +1882,596 @@ def parse_graph_node(
         myGraph[node.output[0]]["additional"]["data"] = node
         map_onnx_to_myGraph[node.output[0]] = node.output[0]
 
+    elif node.op_type == "Slice":
+        # Slice
+        if len(node.input) == 5:  # PyTorch
+            initializer = getInitializer(node.input[3], model_onnx)
+            # Case: In pytorch, Slice is not in model_onnx.graph.initializer but in model_onnx.graph.node
+            if initializer is None:
+                attribute = getAttribute(
+                    getNodesWithOutput(node.input[3], model_onnx), "value"
+                )
+                initializer = attribute.t
+            axes = getDims(initializer)
+
+            initializer = getInitializer(node.input[4], model_onnx)
+            # Case: In pytorch, Slice is not in model_onnx.graph.initializer but in model_onnx.graph.node
+            if initializer is None:
+                attribute = getAttribute(
+                    getNodesWithOutput(node.input[4], model_onnx), "value"
+                )
+                initializer = attribute.t
+            steps = getDims(initializer)
+
+            if len(axes) != 1:
+                quit(
+                    "[ERROR] currently sadl slicing support lenght of axes equal to one"
+                )
+            if axes[0] == 0:
+                quit("[ERROR] currently slicing not supported for first dimension")
+            if not (len(steps) == 1 and steps[0] == 1):
+                quit("[ERROR] currently step has to be default one")
+
+        # Currently slicing support only across width is added
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Slice
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]]
+        # assume depth is the last one, assume axes are always 0, 1, 2, etc.
+
+        initializer = getInitializer(n1name, model_onnx)
+        if initializer is None:
+            attribute = getAttribute(getNodesWithOutput(n1name, model_onnx), "value")
+            initializer = attribute.t
+        start = getDims(initializer)
+
+        initializer = getInitializer(node.input[2], model_onnx)
+        if initializer is None:
+            attribute = getAttribute(
+                getNodesWithOutput(node.input[2], model_onnx), "value"
+            )
+            initializer = attribute.t
+        end = getDims(initializer)
+        additional = {}
+        dim_keys = ["b", "h", "w", "c"]
+        for i in range(1, len(dim_keys)):
+            additional[f"start_{dim_keys[i]}"] = 0
+            additional[f"end_{dim_keys[i]}"] = 2147483647
+
+        # model_onnx got from tensorflow has length of start and end equal to 4
+        # model_onnx got from pytorch has length of start and end equal to 1. The dimension of slicing
+        # i.e., if slicing is done across C or H or W is controlled by axes
+        if len(start) > 1:  # TensorFlow to onnx models
+            if start[0] != 0:
+                quit("[ERROR] currently slicing not supported for first dimension")
+            if end[0] != 2147483647:
+                quit("[ERROR] currently slicing not supported for first dimension")
+            for i in range(1, len(start)):
+                initializer = getInitializer(n1name, model_onnx)
+                if initializer is None:
+                    attribute = getAttribute(
+                        getNodesWithOutput(n1name, model_onnx), "value"
+                    )
+                    initializer = attribute.t
+                start_d = getDims(initializer)[i]
+
+                initializer = getInitializer(node.input[2], model_onnx)
+                if initializer is None:
+                    attribute = getAttribute(
+                        getNodesWithOutput(node.input[2], model_onnx), "value"
+                    )
+                    initializer = attribute.t
+                end_d = getDims(initializer)[i]
+                if (
+                    end_d > 2147483647
+                ):  # The default infinity number in PyTorch INT64 ONNX is 9223372036854775807.
+                    end_d = 2147483647
+                additional[f"start_{dim_keys[i]}"] = start_d
+                additional[f"end_{dim_keys[i]}"] = end_d
+        else:  # PyTorch to onnx models
+            dim_keys_torch = ["b", "c", "h", "w"]
+            for i in range(len(end) - 1):
+                if start[i] != 0:
+                    quit("[ERROR] currently slicing not supported for first dimension")
+                if end[i] < 2147483647:
+                    quit("[ERROR] currently slicing only supported for last channel")
+
+            initializer = getInitializer(n1name, model_onnx)
+            if initializer is None:
+                attribute = getAttribute(
+                    getNodesWithOutput(n1name, model_onnx), "value"
+                )
+                initializer = attribute.t
+            start_d = getDims(initializer)[-1]
+
+            initializer = getInitializer(node.input[2], model_onnx)
+            if initializer is None:
+                attribute = getAttribute(
+                    getNodesWithOutput(node.input[2], model_onnx), "value"
+                )
+                initializer = attribute.t
+            end_d = getDims(initializer)[-1]
+            if (
+                end_d > 2147483647
+            ):  # The default infinity number in PyTorch INT64 ONNX is 9223372036854775807.
+                end_d = 2147483647
+            additional[f"start_{dim_keys_torch[axes[0]]}"] = start_d
+            additional[f"end_{dim_keys_torch[axes[0]]}"] = end_d
+        myGraph[node.output[0]]["additional"] = additional
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "ScatterND":
+        # The default input order for the ScatterND is data, indices, and updates.
+        if not is_constant(n1name, model_onnx.graph.initializer):
+            quit("[ERROR] The second input of the ScatterND must be indices.")
+        # indices
+        additional = {}
+        additional["data"] = node
+        (
+            additional["dims"],
+            additional["raw_data"],
+            additional["dtype"],
+        ) = extract_additional_data(n1name, False, model_onnx.graph, verbose)
+                    
+        if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+            additional["raw_data"], additional["dims"] = \
+                transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                
+        if len(additional["dims"]) == 5:
+            # When the tensor format is specified as NCHW4 (or NHWC4) and the value of N is 1, the format is transformed
+            # to CHW4 (or HWC4). Here, the "4" indicates the position index within a 4-dimensional tensor.
+            additional["dims"] = additional["dims"][1:]
+            # transpose CHW4 to HWC4
+            if node_annotation[n1name].to_transpose:
+                tmp = [
+                    additional["dims"][1],
+                    additional["dims"][2],
+                    additional["dims"][0],
+                    additional["dims"][3],
+                ]
+                x = (
+                    np.frombuffer(additional["raw_data"], dtype=np.int32)
+                    .reshape(additional["dims"])
+                    .transpose(1, 2, 0, 3)
+                )
+                indices = x.copy()
+                for i in np.ndindex(indices.shape[:-1]):
+                    indices[i] = [
+                        indices[i][0],
+                        indices[i][2],
+                        indices[i][3],
+                        indices[i][1],
+                    ]
+                additional["dims"] = tmp
+                additional["raw_data"] = indices.flatten().tobytes()
+        else:
+            quit("[ERROR] Currently, ScatterND only supports indices of length 5.")
+        map_onnx_to_myGraph[n1name] = n1name
+        myGraph[n1name] = {}
+        myGraph[n1name]["inputs"] = []
+        myGraph[n1name]["additional"] = additional
+        myGraph[n1name]["op_type"] = OPTYPE.Const
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.ScatterND
+        myGraph[node.output[0]]["inputs"] = [
+            map_onnx_to_myGraph[n0name],  # data
+            map_onnx_to_myGraph[node.input[2]],  # updates
+            map_onnx_to_myGraph[n1name],
+        ]  # indices
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "GridSample":
+        # Currently, the official TensorFlow does not have an implementation for GridSample.
+        align_corners = getAttribute(node, "align_corners").i
+        mode = getAttribute(node, "mode").s.decode("utf-8")
+        padding_mode = getAttribute(node, "padding_mode").s.decode("utf-8")
+
+        mode_list = ["nearest", "bilinear", "bicubic"]
+        if not mode in mode_list:
+            quit("[ERROR] Currently, the mode of GridSample must in", mode_list, node)
+        else:
+            mode = mode_list.index(mode)
+        padding_mode_list = ["border"]
+        if not padding_mode in padding_mode_list:
+            quit(
+                "[ERROR] Currently, the padding_mode of GridSample must in",
+                padding_mode_list,
+                node,
+            )
+        else:
+            padding_mode = padding_mode_list.index(padding_mode)
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.GridSample
+        myGraph[node.output[0]]["inputs"] = [
+            map_onnx_to_myGraph[n0name],
+            map_onnx_to_myGraph[n1name],
+        ]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        myGraph[node.output[0]]["additional"]["align_corners"] = align_corners
+        myGraph[node.output[0]]["additional"]["mode"] = mode
+        myGraph[node.output[0]]["additional"]["padding_mode"] = padding_mode
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "Resize":
+        # Between 2 and 4 inputs. The default input order for the Resize is X, roi, scales, and sizes.
+        input_label = 0
+        input_list = [map_onnx_to_myGraph[n0name]]
+        for input_index, input_name in enumerate(node.input):
+            if is_constant(input_name, model_onnx.graph.initializer):
+                additional = {}
+                additional["data"] = node
+                (
+                    additional["dims"],
+                    additional["raw_data"],
+                    additional["dtype"],
+                ) = extract_additional_data(
+                    input_name, False, model_onnx.graph, verbose
+                )
+                                        
+                if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+                    additional["raw_data"], additional["dims"] = \
+                        transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                        
+                if (
+                    additional["raw_data"] == b""
+                ):  # When tensor data is empty, just ignore it.
+                    continue
+
+                map_onnx_to_myGraph[input_name] = input_name
+                myGraph[input_name] = {}
+                myGraph[input_name]["inputs"] = []
+                myGraph[input_name]["additional"] = additional
+                myGraph[input_name]["op_type"] = OPTYPE.Const
+                input_list.append(map_onnx_to_myGraph[input_name])
+                input_label = input_label + (1 << (3 - input_index))
+        if input_label != 1 and input_label != 2:
+            quit(
+                "[ERROR] Currently, the inputs of Resize have to be X and sizes, or X and scales."
+            )
+
+        # attribute (str -> int)
+        coordinate_transformation_mode = getAttribute(
+            node, "coordinate_transformation_mode"
+        ).s.decode("utf-8")
+        cubic_coeff_a = getAttribute(node, "cubic_coeff_a")
+        exclude_outside = getAttribute(node, "exclude_outside")
+        mode = getAttribute(node, "mode").s.decode("utf-8")
+        nearest_mode = getAttribute(node, "nearest_mode").s.decode("utf-8")
+
+        if (
+            coordinate_transformation_mode == "half_pixel"
+            or coordinate_transformation_mode == "pytorch_half_pixel"
+        ):
+            coordinate_transformation_mode = 0
+        elif coordinate_transformation_mode == "asymmetric":
+            coordinate_transformation_mode = 1
+        else:
+            quit(
+                f"[ERROR] Currently, the coordinate_transformation_mode (={coordinate_transformation_mode}) of Resize must in {coordinate_transformation_mode_list} {node}"
+            )
+        if cubic_coeff_a is None:
+            cubic_coeff_a = -0.75
+        else:
+            cubic_coeff_a = cubic_coeff_a.f
+        if not cubic_coeff_a == -0.75:
+            quit(
+                "[ERROR] Currently, the cubic_coeff_a of Resize must be default -0.75.",
+                node,
+            )
+        if exclude_outside is None:
+            exclude_outside = 0
+        else:
+            exclude_outside = exclude_outside.i
+        if not exclude_outside == 0:
+            quit(
+                "[ERROR] Currently, the exclude_outside of Resize must be default 0.",
+                node,
+            )
+        mode_list = ["linear", "nearest", "cubic"]
+        if not mode in mode_list:
+            quit("[ERROR] Currently, the mode of Resize must in", mode_list, node)
+        else:
+            mode = mode_list.index(mode)
+        nearest_mode_list = ["floor", "round_prefer_ceil"]
+        if not nearest_mode in nearest_mode_list:
+            quit(
+                "[ERROR] Currently, the nearest_mode of Resize must in",
+                nearest_mode_list,
+                node,
+            )
+        else:
+            nearest_mode = nearest_mode_list.index(nearest_mode)
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Resize
+        myGraph[node.output[0]]["inputs"] = input_list
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        myGraph[node.output[0]]["additional"]["input_label"] = input_label
+        myGraph[node.output[0]]["additional"][
+            "coordinate_transformation_mode"
+        ] = coordinate_transformation_mode
+        myGraph[node.output[0]]["additional"]["mode"] = mode
+        myGraph[node.output[0]]["additional"]["nearest_mode"] = nearest_mode
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "Less":
+        additional = {}
+        additional["data"] = node
+        if is_constant(n1name, model_onnx.graph.initializer):
+            n2 = getNodesWithOutput(n1name, model_onnx)  # constant
+            (
+                additional["dims"],
+                additional["raw_data"],
+                additional["dtype"],
+            ) = extract_additional_data(n1name, False, model_onnx.graph, verbose)
+                                                
+            if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+                additional["raw_data"], additional["dims"] = \
+                    transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                    
+            myGraph[n1name] = {}
+            myGraph[n1name]["op_type"] = OPTYPE.Const
+            myGraph[n1name]["inputs"] = []
+            myGraph[n1name]["additional"] = additional
+            map_onnx_to_myGraph[n1name] = n1name
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Compare
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]] + [
+            map_onnx_to_myGraph[n1name]
+        ]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        myGraph[node.output[0]]["additional"]["mode"] = 0
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "Greater":
+        additional = {}
+        additional["data"] = node
+        if is_constant(n1name, model_onnx.graph.initializer):
+            n2 = getNodesWithOutput(n1name, model_onnx)  # constant
+            (
+                additional["dims"],
+                additional["raw_data"],
+                additional["dtype"],
+            ) = extract_additional_data(n1name, False, model_onnx.graph, verbose)
+                                                
+            if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+                additional["raw_data"], additional["dims"] = \
+                    transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                    
+            myGraph[n1name] = {}
+            myGraph[n1name]["op_type"] = OPTYPE.Const
+            myGraph[n1name]["inputs"] = []
+            myGraph[n1name]["additional"] = additional
+            map_onnx_to_myGraph[n1name] = n1name
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Compare
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]] + [
+            map_onnx_to_myGraph[n1name]
+        ]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        myGraph[node.output[0]]["additional"]["mode"] = 1
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "Where":
+        if is_constant(n1name, model_onnx.graph.initializer):
+            additional = {}
+            additional["data"] = node
+            n2 = getNodesWithOutput(n1name, model_onnx)
+            (
+                additional["dims"],
+                additional["raw_data"],
+                additional["dtype"],
+            ) = extract_additional_data(n1name, False, model_onnx.graph, verbose)
+                                                
+            if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+                additional["raw_data"], additional["dims"] = \
+                    transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                    
+            myGraph[n1name] = {}
+            myGraph[n1name]["op_type"] = OPTYPE.Const
+            myGraph[n1name]["inputs"] = []
+            myGraph[n1name]["additional"] = additional
+            map_onnx_to_myGraph[n1name] = n1name
+        if is_constant(node.input[2], model_onnx.graph.initializer):
+            additional = {}
+            additional["data"] = node
+            n2 = getNodesWithOutput(node.input[2], model_onnx)
+            (
+                additional["dims"],
+                additional["raw_data"],
+                additional["dtype"],
+            ) = extract_additional_data(node.input[2], False, model_onnx.graph, verbose)
+                                                
+            if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+                additional["raw_data"], additional["dims"] = \
+                    transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                    
+            myGraph[node.input[2]] = {}
+            myGraph[node.input[2]]["op_type"] = OPTYPE.Const
+            myGraph[node.input[2]]["inputs"] = []
+            myGraph[node.input[2]]["additional"] = additional
+            map_onnx_to_myGraph[node.input[2]] = node.input[2]
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Where
+        myGraph[node.output[0]]["inputs"] = (
+            [map_onnx_to_myGraph[n0name]]
+            + [map_onnx_to_myGraph[n1name]]
+            + [map_onnx_to_myGraph[node.input[2]]]
+        )
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "Equal":
+        additional = {}
+        additional["data"] = node
+        if is_constant(n1name, model_onnx.graph.initializer):
+            n2 = getNodesWithOutput(n1name, model_onnx)  # constant
+            (
+                additional["dims"],
+                additional["raw_data"],
+                additional["dtype"],
+            ) = extract_additional_data(n1name, False, model_onnx.graph, verbose)
+                                                
+            if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+                additional["raw_data"], additional["dims"] = \
+                    transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                    
+            myGraph[n1name] = {}
+            myGraph[n1name]["op_type"] = OPTYPE.Const
+            myGraph[n1name]["inputs"] = []
+            myGraph[n1name]["additional"] = additional
+            map_onnx_to_myGraph[n1name] = n1name
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Compare
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]] + [
+            map_onnx_to_myGraph[n1name]
+        ]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        myGraph[node.output[0]]["additional"]["mode"] = 2
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "AveragePool":
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.AveragePool
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]]
+        myGraph[node.output[0]]["additional"] = {}
+        a = getAttribute(node, "strides")
+        myGraph[node.output[0]]["additional"]["strides"] = [1, a.ints[0], a.ints[1], 1]
+        a = getAttribute(node, "pads")
+        if a is None:
+            pp = [0, 0, 0, 0]
+        else:
+            pp = a.ints
+        myGraph[node.output[0]]["additional"]["pads"] = pp
+        a = getAttribute(node, "kernel_shape")
+        myGraph[node.output[0]]["additional"]["kernel_shape"] = [
+            1,
+            a.ints[0],
+            a.ints[1],
+            1,
+        ]
+        myGraph[node.output[0]]["additional"]["data"] = node
+        # todo: check pads?
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
+    elif node.op_type == "ReduceMean":
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.ReduceMean
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]]
+        myGraph[node.output[0]]["additional"] = {}
+        a = getAttribute(node, "keepdims")
+        if a.i == 0:
+            quit(
+                "[ERROR] Currently, the value of keepdims in ReduceMean can not be set to 0."
+            )
+        myGraph[node.output[0]]["additional"]["keepdims"] = a.i
+        a = getAttribute(node, "axes")
+        myGraph[node.output[0]]["additional"]["axes"] = a.ints
+        myGraph[node.output[0]]["additional"]["data"] = node
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+    
+    elif node.op_type == "Tile":
+        n2 = getNodesWithOutput(n1name, model_onnx)
+        if n2 is not None and (not hasattr(n2, "op_type") or n2.op_type == "Constant"):
+            myGraph[n1name] = {}
+            myGraph[n1name]["op_type"] = OPTYPE.Const
+            myGraph[n1name]["inputs"] = []
+            additional = {}
+            (
+                additional["dims"],
+                additional["raw_data"],
+                additional["dtype"],
+            ) = extract_additional_data(
+                n1name, True, model_onnx.graph, verbose
+            )
+            additional["data"] = node
+            myGraph[n1name]["additional"] = additional
+        map_onnx_to_myGraph[n1name] = n1name
+
+        inputs, additional = [], {}
+        inputs = [map_onnx_to_myGraph[n0name], map_onnx_to_myGraph[n1name]]
+        additional["data"] = node
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["inputs"] = inputs
+        myGraph[node.output[0]]["additional"] = additional
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Tile
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+        
+    elif node.op_type == "Pad":
+        def nchw_to_hw_pads(pads_nchw):
+            """
+                pads_nchw: List of 8 integers in NCHW order: 
+                    [N_before, C_before, H_before, W_before, N_after, C_after, H_after, W_after]
+            """
+            # Check for invalid padding on N/C dimensions
+            if pads_nchw[0] != 0 or pads_nchw[4] != 0:  # N_before or N_after
+                raise ValueError("Padding on the batch dimension (N) is not allowed.")
+            if pads_nchw[1] != 0 or pads_nchw[5] != 0:  # C_before or C_after
+                raise ValueError("Padding on the channel dimension (C) is not allowed.")
+
+            # Directly extract H/W padding values from NCHW format
+            return [
+                pads_nchw[2],  # H_before (original NCHW index 2)
+                pads_nchw[3],  # W_before (original NCHW index 3)
+                pads_nchw[6],  # H_after (original NCHW index 6)
+                pads_nchw[7]   # W_after (original NCHW index 7)
+            ]
+        
+        mode = getAttribute(node, "mode").s.decode("utf-8")
+        mode_list = ["constant", "reflect", "edge"]
+        if not mode in mode_list:
+            quit("[ERROR] Currently, the mode of Pad must in", mode_list, node)
+        else:
+            mode = mode_list.index(mode)
+
+        n2 = getNodesWithOutput(n1name, model_onnx)
+        pads_nchw = np.frombuffer(n2.raw_data, dtype=np.int64).tolist()
+        pads_hw = nchw_to_hw_pads(pads_nchw)
+            
+        if len(node.input) > 2 and is_constant(node.input[2], model_onnx.graph.initializer):
+            additional = {}
+            additional["data"] = node
+            (
+                additional["dims"],
+                additional["raw_data"],
+                additional["dtype"],
+            ) = extract_additional_data(node.input[2], False, model_onnx.graph, verbose)
+                                                
+            if force_transpose_constant_tensor_dim4 and len(additional["dims"]) == 4: # nchw -> nhwc
+                additional["raw_data"], additional["dims"] = \
+                    transpose_constant_tensor_dim4(additional["raw_data"], additional["dims"], [0, 2, 3, 1])
+                    
+            myGraph[node.input[2]] = {}
+            myGraph[node.input[2]]["op_type"] = OPTYPE.Const
+            myGraph[node.input[2]]["inputs"] = []
+            myGraph[node.input[2]]["additional"] = additional
+            map_onnx_to_myGraph[node.input[2]] = node.input[2]
+            
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Pad
+        if len(node.input) > 2 and is_constant(node.input[2], model_onnx.graph.initializer):
+            myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name], map_onnx_to_myGraph[node.input[2]]]
+        else:
+            myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["mode"] = mode
+        myGraph[node.output[0]]["additional"]["pads"] = pads_hw
+        myGraph[node.output[0]]["additional"]["data"] = node
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+
     else:
         raise Exception("[ERROR] node not supported:\n{})".format(node))
 
@@ -2168,6 +2758,103 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False, inpu
                     print("#\t (", node["additional"]["min"], ", ", node["additional"]["max"], ")")
                 f.write(struct.pack("<f", float(node["additional"]["min"])))
                 f.write(struct.pack("<f", float(node["additional"]["max"])))
+
+            elif node["op_type"] == OPTYPE.GridSample:
+                if verbose:
+                    print("#\t align_corners", node["additional"]["align_corners"])
+                f.write(struct.pack("i", int(node["additional"]["align_corners"])))
+
+                if verbose:
+                    print("#\t mode", node["additional"]["mode"])
+                f.write(struct.pack("i", int(node["additional"]["mode"])))
+
+                if verbose:
+                    print("#\t padding_mode", node["additional"]["padding_mode"])
+                f.write(struct.pack("i", int(node["additional"]["padding_mode"])))
+
+            elif node["op_type"] == OPTYPE.Resize:
+                if verbose:
+                    print("#\t input_label", node["additional"]["input_label"])
+                f.write(struct.pack("i", int(node["additional"]["input_label"])))
+
+                if verbose:
+                    print(
+                        "#\t coordinate_transformation_mode",
+                        node["additional"]["coordinate_transformation_mode"],
+                    )
+                f.write(
+                    struct.pack(
+                        "i", int(node["additional"]["coordinate_transformation_mode"])
+                    )
+                )
+
+                if verbose:
+                    print("#\t mode", node["additional"]["mode"])
+                f.write(struct.pack("i", int(node["additional"]["mode"])))
+
+                if verbose:
+                    print("#\t nearest_mode", node["additional"]["nearest_mode"])
+                f.write(struct.pack("i", int(node["additional"]["nearest_mode"])))
+
+            elif node["op_type"] == OPTYPE.Compare:
+                if verbose:
+                    print("#\t mode", node["additional"]["mode"])
+                f.write(struct.pack("i", int(node["additional"]["mode"])))
+
+            elif node["op_type"] == OPTYPE.AveragePool:
+                if verbose:
+                    print("#\t  nb_dim_strides", len(node["additional"]["strides"]))
+                f.write(struct.pack("i", int(len(node["additional"]["strides"]))))
+
+                for stride in node["additional"]["strides"]:
+                    if verbose:
+                        print(f"#\t\t {stride}")
+                    f.write(struct.pack("i", int(stride)))
+
+                if verbose:
+                    print("#\t  nb_dim_kernel", len(node["additional"]["kernel_shape"]))
+                f.write(struct.pack("i", int(len(node["additional"]["kernel_shape"]))))
+
+                for ks in node["additional"]["kernel_shape"]:
+                    if verbose:
+                        print(f"#\t\t {ks}")
+                    f.write(struct.pack("i", int(ks)))
+
+                if verbose:
+                    print("#\t  nb_dim_pads", len(node["additional"]["pads"]))
+                f.write(struct.pack("i", int(len(node["additional"]["pads"]))))
+
+                for p in node["additional"]["pads"]:
+                    if verbose:
+                        print(f"#\t\t {p}")
+                    f.write(struct.pack("i", int(p)))
+
+            elif node["op_type"] == OPTYPE.ReduceMean:
+                if verbose:
+                    print("#\t  nb_dim_axes", len(node["additional"]["axes"]))
+                f.write(struct.pack("i", int(len(node["additional"]["axes"]))))
+
+                for axis in node["additional"]["axes"]:
+                    if verbose:
+                        print(f"#\t\t {axis}")
+                    f.write(struct.pack("i", int(axis)))
+
+                if verbose:
+                    print("#\t keepdims", node["additional"]["keepdims"])
+                f.write(struct.pack("?", bool(node["additional"]["keepdims"])))
+                
+            elif node["op_type"] == OPTYPE.Pad:
+                if verbose:
+                    print("#\t mode", node["additional"]["mode"])
+                f.write(struct.pack("i", int(node["additional"]["mode"])))
+                
+                if verbose:
+                    print("#\t  nb_pads", len(node["additional"]["pads"]))
+
+                for pad_value in node["additional"]["pads"]:
+                    if verbose:
+                        print(f"#\t\t {pad_value}")
+                    f.write(struct.pack("i", int(pad_value)))
 
             elif node["op_type"] == OPTYPE.GridSample:
                 if verbose:

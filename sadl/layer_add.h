@@ -330,9 +330,8 @@ template<typename T> bool Add<T>::apply(std::vector<Tensor<T> *> &in)
               for (int k = 0; k < K; ++k)
               {
                 typename ComputationType<T>::type z = B[k];
-                ComputationType<T>::quantize(z,shift);
-                typename ComputationType<T>::type v2 = m_out(n, i,j,k);
-                z += v2;
+                ComputationType<T>::quantize(z, shift);
+                z += m_out(n, i, j, k);
                 COUNTERS(z);
                 SATURATE(z);
                 m_out(n, i, j, k) = static_cast<T>(z);
