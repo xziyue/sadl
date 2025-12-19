@@ -134,6 +134,7 @@ class OPTYPE(IntEnum):
     Pad = (31,)
     Floor = (32,)
     Sub = (33,)
+    Clip = (34,)
 
     # "BatchMatMulV2" did not exist in Tensorflow 1.9. It exists in
     # Tensorflow 1.15.
@@ -545,6 +546,14 @@ def add_transpose_to_output(node, myGraph, map_onnx_to_myGraph):
     map_onnx_to_myGraph[nname] = nname
     map_onnx_to_myGraph[node.output[0]] = nname
     return nname
+
+def find_init_vals_in_graph(graph, data_name):
+    ans = list()
+    for node in graph.initializer:
+        if data_name in node.name:
+            ans.append(node)
+    return ans 
+
 
 
 def parse_graph_node(
@@ -1845,6 +1854,40 @@ def parse_graph_node(
         myGraph[node.output[0]]["additional"] = {}
         myGraph[node.output[0]]["additional"]["data"] = node
         map_onnx_to_myGraph[node.output[0]] = node.output[0]
+        
+    elif node.op_type == "Clip":
+        # Clip operation
+        min_v = None
+        max_v = None
+        if len(node.input) > 1:
+            print(node.input)
+            min_elem = find_init_vals_in_graph(model_onnx.graph, node.input[1])[0]
+            min_v = onnx.numpy_helper.to_array(min_elem)
+            if node.input[1] in myGraph:
+                del myGraph[node.input[1]]
+            max_elem = find_init_vals_in_graph(model_onnx.graph, node.input[2])[0]
+            max_v = onnx.numpy_helper.to_array(max_elem)
+            if node.input[2] in myGraph:
+                del myGraph[node.input[2]]
+        else:
+            min_v = getAttribute(node, "min").f
+            min_v = 0 if min_v is None else min_v
+            max_v = getAttribute(node, "max").f
+            max_v = 0 if max_v is None else max_v
+
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Clip
+        myGraph[node.output[0]]["inputs"] = [
+            map_onnx_to_myGraph[n0name]
+        ]
+        additional = {}
+        additional['data'] = node
+        additional['min'] = float(0.0 if min_v is None else min_v)
+        additional['max'] = float(0.0 if max_v is None else max_v)
+        myGraph[node.output[0]]["additional"] = additional
+       
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]       
+
 
     else:
         raise Exception("[ERROR] node not supported:\n{})".format(node))
@@ -2213,6 +2256,13 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
                     if verbose:
                         print(f"#\t\t {pad_value}")
                     f.write(struct.pack("i", int(pad_value)))
+            
+            elif node["op_type"] == OPTYPE.Clip:
+                if verbose:
+                    print("#\t (", node["additional"]["min"], ", ", node["additional"]["max"], ")")
+                f.write(struct.pack("<f", float(node["additional"]["min"])))
+                f.write(struct.pack("<f", float(node["additional"]["max"])))
+
 
             if (
                 node["op_type"] == OPTYPE.Conv2D
