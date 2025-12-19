@@ -62,8 +62,8 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 
   swap(*in[0], m_out);
 
-  typename ComputationType<T>::type cur_min = (typename ComputationType<T>::type)min_v;
-  typename ComputationType<T>::type cur_max = (typename ComputationType<T>::type)max_v;
+  T cur_min = min_v;
+  T cur_max = max_v;
 
   for (auto it0 = m_out.begin(); it0 != m_out.end(); ++it0)
   {
