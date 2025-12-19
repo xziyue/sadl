@@ -66,6 +66,7 @@
 #include "layer_pad.h"
 #include "layer_floor.h"
 #include "layer_sub.h"
+#include "layer_depth2space.h"
 
 namespace sadl
 {
@@ -114,6 +115,7 @@ inline std::string opName(const OperationType::Type op)
     DIRTYCASEPRINT(Pad);
     DIRTYCASEPRINT(Floor);
     DIRTYCASEPRINT(Sub);
+    DIRTYCASEPRINT(Depth2Space);
   default:
     oss << "??";
     break;
