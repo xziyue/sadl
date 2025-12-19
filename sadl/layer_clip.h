@@ -67,7 +67,7 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 
   for (auto it0 = m_out.begin(); it0 != m_out.end(); ++it0)
   {
-    typename ComputationType<T>::type z = *it0;
+    T z = *it0;
     z = *it0;
     z = std::max(cur_min, std::min(z, cur_max));
     COUNTERS(z);
