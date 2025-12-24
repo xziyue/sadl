@@ -96,7 +96,7 @@ template<typename T> bool BitShift<T>::apply(std::vector<Tensor<T> *> &in)
             if constexpr (std::is_same<T, float>::value)
             {
               // float branch
-              T m = std::pow(2., B[k]);
+              T m = std::powf(2., B[k]);
               if (m_rightDirection)
                 z /= m;
               else
