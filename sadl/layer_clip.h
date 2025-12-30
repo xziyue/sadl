@@ -3,7 +3,7 @@
  * and contributor rights, including patent rights, and no such rights are
  * granted under this license.
  *
- * Copyright (c) 2010-2022, ITU/ISO/IEC
+ * Copyright (c) 2010-2025, ITU/ISO/IEC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -59,20 +59,22 @@ protected:
 template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 {
   assert(in.size() == 1);
+  const int        shift{ in[0]->quantizer };
 
   swap(*in[0], m_out);
 
-  T cur_min = min_v;
-  T cur_max = max_v;
+  typename ComputationType<T>::type  cur_min = min_v;
+  ComputationType<T>::quantize(cur_min, shift);
+  typename ComputationType<T>::type  cur_max = max_v;
+  ComputationType<T>::quantize(cur_max, shift);
 
   for (auto it0 = m_out.begin(); it0 != m_out.end(); ++it0)
   {
-    T z = *it0;
-    z = *it0;
+    typename ComputationType<T>::type z = *it0;
+    z = (typename ComputationType<T>::type)*it0;
     z = std::max(cur_min, std::min(z, cur_max));
     COUNTERS(z);
-    SATURATE(z);
-    *it0 = z;
+    *it0 = (T)z;
   }
 
   return true;
