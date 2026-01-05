@@ -101,8 +101,10 @@ template<typename T> bool Depth2Space<T>::init(const std::vector<Tensor<T> *> &i
     return false;
   SADL_DBG(std::cout << "  - " << in[0]->dims() << std::endl);
   dim_ = in[0]->dims();
+  assert( dim_.size() == 4 );
   dim_[1] *= blocksize;
   dim_[2] *= blocksize;
+  assert( (dim_[3] % (blocksize * blocksize)) == 0 );
   dim_[3] /= (blocksize * blocksize);
   m_out.resize(dim_);
   m_initDone = true;
