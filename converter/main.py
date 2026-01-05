@@ -134,8 +134,8 @@ class OPTYPE(IntEnum):
     Pad = (31,)
     Floor = (32,)
     Sub = (33,)
-    Depth2Space = (34,)
-    
+    Abs = (34,)
+    Depth2Space = (35,)
 
     # "BatchMatMulV2" did not exist in Tensorflow 1.9. It exists in
     # Tensorflow 1.15.
@@ -1848,6 +1848,14 @@ def parse_graph_node(
         myGraph[node.output[0]]["additional"]["data"] = node
         map_onnx_to_myGraph[node.output[0]] = node.output[0]
 
+    elif node.op_type == "Abs":
+        myGraph[node.output[0]] = {}
+        myGraph[node.output[0]]["op_type"] = OPTYPE.Abs
+        myGraph[node.output[0]]["inputs"] = [map_onnx_to_myGraph[n0name]]
+        myGraph[node.output[0]]["additional"] = {}
+        myGraph[node.output[0]]["additional"]["data"] = node
+        map_onnx_to_myGraph[node.output[0]] = node.output[0]
+        
     elif node.op_type == "DepthToSpace":
         inputs, additional = [], {}
         inputs = [map_onnx_to_myGraph[n0name]]
@@ -1861,7 +1869,7 @@ def parse_graph_node(
         myGraph[node.output[0]]["additional"] = additional
         myGraph[node.output[0]]["op_type"] = OPTYPE.Depth2Space
         map_onnx_to_myGraph[node.output[0]] = node.output[0]       
-        
+
     else:
         raise Exception("[ERROR] node not supported:\n{})".format(node))
 

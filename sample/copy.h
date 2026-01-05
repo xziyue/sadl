@@ -126,6 +126,8 @@ template<typename T> bool copy(const sadl::layers::Layer<float> &layer, sadl::la
     break;
   case sadl::layers::OperationType::Sub:
     break;
+  case sadl::layers::OperationType::Abs: 
+    break;
   case sadl::layers::OperationType::Depth2Space: 
     dynamic_cast<sadl::layers::Depth2Space<T> &>(layerQ).blocksize=dynamic_cast<const sadl::layers::Depth2Space<float> &>(layer).blocksize;
     break;    
