@@ -81,8 +81,9 @@ struct OperationType
     Pad                = 31,
     Floor              = 32,
     Sub                = 33,
-    Clip               = 34,
-    OperationTypeCount = 35,
+    Abs                = 34,
+    Clip               = 35,
+    OperationTypeCount = 36,
     OperationExperimentalStart = 65535,
     OperationExperimentalEnd = 65536 // 
   };

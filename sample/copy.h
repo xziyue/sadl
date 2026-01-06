@@ -126,8 +126,10 @@ template<typename T> bool copy(const sadl::layers::Layer<float> &layer, sadl::la
     break;
   case sadl::layers::OperationType::Sub:
     break;
-  case sadl::layers::OperationType::Clip:
+  case sadl::layers::OperationType::Abs: 
     break;
+  case sadl::layers::OperationType::Clip:
+      break;
   case sadl::layers::OperationType::OperationExperimentalStart:
     break;
   case sadl::layers::OperationType::OperationExperimentalEnd:
