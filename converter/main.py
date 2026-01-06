@@ -2260,6 +2260,7 @@ def dump_onnx(graph, my_inputs, my_outputs, output_filename, verbose=False):
             elif node["op_type"] == OPTYPE.Clip:
                 if verbose:
                     print("#\t (", node["additional"]["min"], ", ", node["additional"]["max"], ")")
+                f.write(struct.pack("i", 1))            # Float type
                 f.write(struct.pack("<f", float(node["additional"]["min"])))
                 f.write(struct.pack("<f", float(node["additional"]["max"])))
 

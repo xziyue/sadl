@@ -33,6 +33,7 @@
 #pragma once
 #include "layer.h"
 
+
 namespace sadl
 {
 namespace layers
@@ -43,7 +44,7 @@ public:
   using Layer<T>::Layer;
   using Layer<T>::m_out;   // to avoid this->
   using Layer<T>::m_initDone;
-  T min_v, max_v;
+  Tensor<T>       m_limits;
 
 
   virtual bool apply(std::vector<Tensor<T> *> &in) override;
@@ -52,6 +53,8 @@ public:
 
 protected:
   virtual bool loadInternal(std::istream &file, Version v) override;
+  template<typename U> void readTensor(std::istream &file, Tensor<T> &out); 
+  DUMP_MODEL_EXT; 
 };
 
 
@@ -63,15 +66,23 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 
   swap(*in[0], m_out);
 
-  typename ComputationType<T>::type  cur_min = min_v;
-  ComputationType<T>::quantize(cur_min, shift);
-  typename ComputationType<T>::type  cur_max = max_v;
-  ComputationType<T>::quantize(cur_max, shift);
+  typename ComputationType<T>::type  cur_min = (typename ComputationType<T>::type)m_limits[0];
+  typename ComputationType<T>::type  cur_max = (typename ComputationType<T>::type)m_limits[1];
+  int shift_diff = m_limits.quantizer - shift;
+  if (shift_diff > 0)
+  {
+    ComputationType<T>::shift_left(cur_min, shift_diff);
+    ComputationType<T>::shift_left(cur_max, shift_diff);
+  } else {
+    ComputationType<T>::quantize(cur_min, -shift_diff);
+    ComputationType<T>::quantize(cur_max, -shift_diff);
+  }
+  cur_min = std::max(-ComputationType<T>::max, cur_min);
+  cur_max = std::min(cur_max, ComputationType<T>::max);
 
   for (auto it0 = m_out.begin(); it0 != m_out.end(); ++it0)
   {
     typename ComputationType<T>::type z = *it0;
-    z = (typename ComputationType<T>::type)*it0;
     z = std::max(cur_min, std::min(z, cur_max));
     COUNTERS(z);
     *it0 = (T)z;
@@ -94,19 +105,58 @@ template<typename T> bool Clip<T>::init(const std::vector<Tensor<T> *> &in)
   // either broadcast from a tensor of size [n] (use when input is Const) or [1,n]
   // of add if same dimensions
   m_out.resize(in[0]->dims());
+  m_limits.resize({2});
   m_initDone = true;
   return true;
+}
+
+template<typename T> template<typename U> void Clip<T>::readTensor(std::istream &file, Tensor<T> &out)
+{
+  T* dstData = out.data();
+  size_t sizeData = out.size();
+  if (std::is_same<T, U>::value)
+  {
+    file.read((char *) dstData, sizeof(T) * sizeData);
+  }
+  else
+  {
+    std::vector<U> data(sizeData);
+    file.read((char *) data.data(), sizeof(T) * sizeData);
+    for (int k = 0; k < (int) data.size(); ++k)
+      dstData[k] = static_cast<T>(data[k]);    
+  }
 }
 
 template<typename T> bool Clip<T>::loadInternal(std::istream &file, Version)
 {
   // load values
-  float x = 0;
+  int32_t x = 0;
   file.read((char *) &x, sizeof(x));
-  min_v = (T)x;
-  file.read((char *) &x, sizeof(x));
-  max_v = (T)x;
-  SADL_DBG(std::cout << "  - clip range: (" << min_v << ", " << max_v << ")" << std::endl);
+  m_limits.resize({2});
+
+  switch (x)
+  {
+  case TensorInternalType::Int32:
+    // assert((std::is_same<T,int32_t>::value));
+    file.read((char *) &m_limits.quantizer, sizeof(m_limits.quantizer));
+    readTensor<int32_t>(file, m_limits);
+    break;
+  case TensorInternalType::Float:
+    // assert((std::is_same<T, float>::value));
+    readTensor<float>(file, m_limits);
+    break;
+  case TensorInternalType::Int16:
+    // assert((std::is_same<T, int16_t>::value));
+    file.read((char *) &m_limits.quantizer, sizeof(m_limits.quantizer));
+    readTensor<int16_t>(file, m_limits);
+    break;
+  default:
+    std::cerr << "[ERROR] unknown internal type " << x << std::endl;
+    return false;
+  }
+
+  SADL_DBG(std::cout << "  - limits: "; for (int k = 0; k < m_limits.size(); ++k) std::cout << m_limits[k] << ' '; std::cout << " ...\n");
+  SADL_DBG(std::cout << "  - quantizer: " << m_limits.quantizer << std::endl);
   return true;
 }
 
