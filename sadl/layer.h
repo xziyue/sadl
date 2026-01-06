@@ -82,8 +82,9 @@ struct OperationType
     Floor              = 32,
     Sub                = 33,
     Abs                = 34,
-    BitShift           = 35,
-    OperationTypeCount = 36,
+    Depth2Space        = 35,
+    BitShift           = 36,
+    OperationTypeCount = 37,
     OperationExperimentalStart = 65535,
     OperationExperimentalEnd = 65536 // 
   };
