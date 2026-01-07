@@ -53,30 +53,38 @@ public:
 
 protected:
   virtual bool loadInternal(std::istream &file, Version v) override;
-  template<typename U> void readTensor(std::istream &file, Tensor<T> &out); 
-  DUMP_MODEL_EXT; 
+  typename ComputationType<T>::type  getMinMaxValue(const Tensor<T>& v) const;
 };
 
 
 // TODO : check all dims, check loop for optiz
 template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 {
-  assert(in.size() == 1);
-  const int        shift{ in[0]->quantizer };
+  assert(in.size() == 3);
+  const int        shift_in{ in[0]->quantizer };
+  const int        shift_min{ in[1]->quantizer };
+  const int        shift_max{ in[2]->quantizer };
 
   swap(*in[0], m_out);
 
-  typename ComputationType<T>::type  cur_min = (typename ComputationType<T>::type)m_limits[0];
-  typename ComputationType<T>::type  cur_max = (typename ComputationType<T>::type)m_limits[1];
-  int shift_diff = m_limits.quantizer - shift;
+  typename ComputationType<T>::type  cur_min = getMinMaxValue(*in[1]);
+  typename ComputationType<T>::type  cur_max = getMinMaxValue(*in[2]);
+  int shift_diff = shift_min - shift_in;
   if (shift_diff > 0)
   {
-    ComputationType<T>::shift_left(cur_min, shift_diff);
-    ComputationType<T>::shift_left(cur_max, shift_diff);
+    ComputationType<T>::quantize(cur_min, shift_diff);
   } else {
-    ComputationType<T>::quantize(cur_min, -shift_diff);
-    ComputationType<T>::quantize(cur_max, -shift_diff);
+    ComputationType<T>::shift_left(cur_min, -shift_diff);
   }
+
+  shift_diff = shift_max - shift_in;
+  if (shift_diff > 0)
+  {
+    ComputationType<T>::quantize(cur_max, shift_diff);
+  } else {
+    ComputationType<T>::shift_left(cur_max, -shift_diff);
+  }
+
   cur_min = std::max(-ComputationType<T>::max, cur_min);
   cur_max = std::min(cur_max, ComputationType<T>::max);
 
@@ -98,7 +106,7 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 // assume bias shape [D]
 template<typename T> bool Clip<T>::init(const std::vector<Tensor<T> *> &in)
 {
-  if (in.size() != 1)
+  if (in.size() != 3)
     return false;
   SADL_DBG(std::cout << "  - " << in[0]->dims() << std::endl);
 
@@ -110,55 +118,27 @@ template<typename T> bool Clip<T>::init(const std::vector<Tensor<T> *> &in)
   return true;
 }
 
-template<typename T> template<typename U> void Clip<T>::readTensor(std::istream &file, Tensor<T> &out)
-{
-  T* dstData = out.data();
-  size_t sizeData = out.size();
-  if (std::is_same<T, U>::value)
-  {
-    file.read((char *) dstData, sizeof(T) * sizeData);
-  }
-  else
-  {
-    std::vector<U> data(sizeData);
-    file.read((char *) data.data(), sizeof(T) * sizeData);
-    for (int k = 0; k < (int) data.size(); ++k)
-      dstData[k] = static_cast<T>(data[k]);    
-  }
-}
-
 template<typename T> bool Clip<T>::loadInternal(std::istream &file, Version)
 {
-  // load values
-  int32_t x = 0;
-  file.read((char *) &x, sizeof(x));
-  m_limits.resize({2});
-
-  switch (x)
-  {
-  case TensorInternalType::Int32:
-    // assert((std::is_same<T,int32_t>::value));
-    file.read((char *) &m_limits.quantizer, sizeof(m_limits.quantizer));
-    readTensor<int32_t>(file, m_limits);
-    break;
-  case TensorInternalType::Float:
-    // assert((std::is_same<T, float>::value));
-    readTensor<float>(file, m_limits);
-    break;
-  case TensorInternalType::Int16:
-    // assert((std::is_same<T, int16_t>::value));
-    file.read((char *) &m_limits.quantizer, sizeof(m_limits.quantizer));
-    readTensor<int16_t>(file, m_limits);
-    break;
-  default:
-    std::cerr << "[ERROR] unknown internal type " << x << std::endl;
-    return false;
-  }
-
-  SADL_DBG(std::cout << "  - limits: "; for (int k = 0; k < m_limits.size(); ++k) std::cout << m_limits[k] << ' '; std::cout << " ...\n");
-  SADL_DBG(std::cout << "  - quantizer: " << m_limits.quantizer << std::endl);
   return true;
 }
+
+template<typename T> 
+typename ComputationType<T>::type  Clip<T>::getMinMaxValue(const Tensor<T>& v) const
+{
+  assert( (v.size() == 1) && (v.dims().size() <= 4) && (v.dims().size() > 0) );
+  if (v.dims().size() == 1) {
+    return (typename ComputationType<T>::type)v(0);
+  } else if (v.dims().size() == 2) {
+    return (typename ComputationType<T>::type)v(0, 0);    
+  } else if (v.dims().size() == 3) {
+    return (typename ComputationType<T>::type)v(0, 0, 0);    
+  } else if (v.dims().size() == 4) {
+    return (typename ComputationType<T>::type)v(0, 0, 0, 0);    
+  }
+  return 0;
+}
+
 
 }   // namespace layers
 }   // namespace sadl

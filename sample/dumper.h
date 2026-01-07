@@ -200,13 +200,6 @@ template<typename T> bool sadl::layers::Layer<T>::dump(std::ostream &file)
   return true;
 }
 
-
-template<typename T> bool sadl::layers::Clip<T>::dump(std::ostream &file)
-{
-  file.write((const char *) m_limits.data(), sizeof(m_limits.size()));
-  return true;  
-}
-
 template<typename T> bool sadl::Model<T>::dump(std::ostream &file)
 {
   if (!file)
