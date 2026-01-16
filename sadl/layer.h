@@ -84,7 +84,8 @@ struct OperationType
     Abs                = 34,
     Depth2Space        = 35,
     BitShift           = 36,
-    OperationTypeCount = 37,
+    Clip               = 37,
+    OperationTypeCount = 38,
     OperationExperimentalStart = 65535,
     OperationExperimentalEnd = 65536 // 
   };
