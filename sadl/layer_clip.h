@@ -126,17 +126,7 @@ template<typename T> bool Clip<T>::loadInternal(std::istream &file, Version)
 template<typename T> 
 typename ComputationType<T>::type  Clip<T>::getMinMaxValue(const Tensor<T>& v) const
 {
-  assert( (v.size() == 1) && (v.dims().size() <= 4) && (v.dims().size() > 0) );
-  if (v.dims().size() == 1) {
-    return (typename ComputationType<T>::type)v(0);
-  } else if (v.dims().size() == 2) {
-    return (typename ComputationType<T>::type)v(0, 0);    
-  } else if (v.dims().size() == 3) {
-    return (typename ComputationType<T>::type)v(0, 0, 0);    
-  } else if (v.dims().size() == 4) {
-    return (typename ComputationType<T>::type)v(0, 0, 0, 0);    
-  }
-  return 0;
+  return v[0];
 }
 
 

@@ -218,6 +218,15 @@ template<typename T> std::unique_ptr<layers::Layer<T>> createLayer(int32_t id, l
   case layers::OperationType::Depth2Space: 
     return std::unique_ptr<layers::Layer<T>>(new layers::Depth2Space<T>{ id, op });    
     break;
+  case layers::OperationType::Gather:
+    return std::unique_ptr<layers::Layer<T>>(new layers::Gather<T>{ id, op });
+    break;
+  case layers::OperationType::GatherElements:
+    return std::unique_ptr<layers::Layer<T>>(new layers::GatherElements<T>{ id, op });
+    break;
+  case layers::OperationType::GlobalAveragePool:
+    return std::unique_ptr<layers::Layer<T>>(new layers::GlobalAveragePool<T>{ id, op });
+    break;
   case layers::OperationType::Clip:
     return std::unique_ptr<layers::Layer<T>>(new layers::Clip<T>{ id, op });
     break;
