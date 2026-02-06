@@ -86,8 +86,9 @@ struct OperationType
     Gather             = 36,
     GatherElements     = 37,
     GlobalAveragePool  = 38,
-    Clip               = 39,
-    OperationTypeCount = 40,
+    BitShift           = 39,
+    Clip               = 40,
+    OperationTypeCount = 41,
     OperationExperimentalStart = 65535,
     OperationExperimentalEnd = 65536 // 
   };

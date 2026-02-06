@@ -88,6 +88,7 @@ bool toQuantize(sadl::layers::OperationType::Type type)
          && type != sadl::layers::OperationType::Abs
          && type != sadl::layers::OperationType::Depth2Space
          && type != sadl::layers::OperationType::GatherElements
+         && type != sadl::layers::OperationType::BitShift
          && type != sadl::layers::OperationType::Clip;
 }
 
