@@ -110,14 +110,11 @@ template<typename T> bool BitShift<T>::apply(std::vector<Tensor<T> *> &in)
                 z *= m;
               z = std::floor(z);    // Added to align it with integer operation
             } else {
-              bool is_negative = z < 0; 
-              T z_abs = is_negative ? -z : z;
               // integer branch
               if (m_rightDirection)
-                z_abs >>= B[k]; 
+                z >>= B[k]; 
               else
-                z_abs <<= B[k];
-              z = is_negative ? -z_abs : z_abs;
+                z <<= B[k];
             }
             COUNTERS(z);
             SATURATE(z);
