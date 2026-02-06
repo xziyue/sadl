@@ -83,8 +83,11 @@ struct OperationType
     Sub                = 33,
     Abs                = 34,
     Depth2Space        = 35,
-    BitShift           = 36,
-    OperationTypeCount = 37,
+    Gather             = 36,
+    GatherElements     = 37,
+    GlobalAveragePool  = 38,
+    BitShift           = 39,
+    OperationTypeCount = 40,
     OperationExperimentalStart = 65535,
     OperationExperimentalEnd = 65536 // 
   };
