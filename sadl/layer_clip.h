@@ -69,20 +69,23 @@ template<typename T> bool Clip<T>::apply(std::vector<Tensor<T> *> &in)
 
   typename ComputationType<T>::type  cur_min = getMinMaxValue(*in[1]);
   typename ComputationType<T>::type  cur_max = getMinMaxValue(*in[2]);
-  int shift_diff = shift_min - shift_in;
-  if (shift_diff > 0)
-  {
-    ComputationType<T>::quantize(cur_min, shift_diff);
-  } else {
-    ComputationType<T>::shift_left(cur_min, -shift_diff);
-  }
+  
+  if constexpr (!std::is_same<T,float>::value) {
+    int shift_diff = shift_min - shift_in;
+    if (shift_diff > 0)
+    {
+      ComputationType<T>::quantize(cur_min, shift_diff);
+    } else {
+      ComputationType<T>::shift_left(cur_min, -shift_diff);
+    }
 
-  shift_diff = shift_max - shift_in;
-  if (shift_diff > 0)
-  {
-    ComputationType<T>::quantize(cur_max, shift_diff);
-  } else {
-    ComputationType<T>::shift_left(cur_max, -shift_diff);
+    shift_diff = shift_max - shift_in;
+    if (shift_diff > 0)
+    {
+      ComputationType<T>::quantize(cur_max, shift_diff);
+    } else {
+      ComputationType<T>::shift_left(cur_max, -shift_diff);
+    }
   }
 
   cur_min = std::max(-ComputationType<T>::max, cur_min);
