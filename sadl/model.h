@@ -571,6 +571,23 @@ template<typename T> bool Model<T>::init(std::vector<Tensor<T>> &in)
         return false;
       }
     }
+    if (m_data[layer_cnt].layer->op() == layers::OperationType::Conv2D)
+    {
+      auto *conv = dynamic_cast<layers::Conv2D<T> *>(m_data[layer_cnt].layer.get());
+      if (conv == nullptr)
+      {
+          std::cerr << "[ERROR] Conv2D cast failed on layer " << m_data[layer_cnt].layer->id() << std::endl;
+          return false;
+      }
+      if (m_data[layer_cnt].layer->inputsId().size() != 2)
+      {
+          std::cerr << "[ERROR] Conv2D should have 2 inputs on layer " << m_data[layer_cnt].layer->id() << std::endl;
+          return false;
+      }
+    
+      auto &kernelSrc = getLayer(m_data[layer_cnt].layer->inputsId()[1]);
+      conv->setCanCacheTransformedKernel(kernelSrc.layer->op() == layers::OperationType::Const);
+    }
     ok &= m_data[layer_cnt].layer->init(m_data[layer_cnt].inputs);
     SADL_DBG(std::cout << "[INFO] init layer " << m_data[layer_cnt].layer->id() << ' '
                        << layers::opName((layers::OperationType::Type) (m_data[layer_cnt].layer->op())) << ' ' << m_data[layer_cnt].layer->name() << " in=[");
@@ -1032,6 +1049,10 @@ template<typename T> void Model<T>::reshapeConv2DFilters()
         continue;
       }
       auto &L = getLayer(v.layer->inputsId()[1]);
+      if (L.layer->op() != layers::OperationType::Const)
+      {
+        continue;
+      }
       auto &W = L.layer->output();
       // invert k and l dimensions
       Dimensions d = W.dims();
