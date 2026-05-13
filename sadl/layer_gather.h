@@ -113,7 +113,7 @@ template<typename T> bool Gather<T>::init(const std::vector<Tensor<T> *> &in)
   const int         ir = (int) I.size();
   if (ir <= 0 || ir > Dimensions::MaxDim)
   {
-    std::cerr << "[ERROR] Gather: invalid indices rank (must be ≥1)\n";
+    std::cerr << "[ERROR] Gather: invalid indices rank (must be >= 1)\n";
     return false;
   }
   for (int i = 0; i < ir; ++i)

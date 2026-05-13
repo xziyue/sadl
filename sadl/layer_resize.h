@@ -491,7 +491,7 @@ template<typename T> void Resize<T>::calc_positions(int y, int x, int H, int W, 
       y_ori = (yQ + ry) >> ky;
     }
   }
-  else if (Sy == -2 && Sx == -2)   // 0.5×
+  else if (Sy == -2 && Sx == -2)   // 0.5x
   {
     if (m_coordinate_transformation_mode == resize_coordinate_transformation_mode_half_pixel)
     {
@@ -504,7 +504,7 @@ template<typename T> void Resize<T>::calc_positions(int y, int x, int H, int W, 
       y_ori = (yQ << 1);
     }
   }
-  else if (Sy == -4 && Sx == -4)   // 0.25×
+  else if (Sy == -4 && Sx == -4)   // 0.25x
   {
     if (m_coordinate_transformation_mode == resize_coordinate_transformation_mode_half_pixel)
     {
